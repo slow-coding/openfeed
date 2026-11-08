@@ -24,16 +24,18 @@ struct FeedRow: View {
         Button(action: onOpen) {
             HStack(alignment: .top, spacing: T.rowGap) {
                 RowIcon(item: item)
+                    // 未读点挂在头像角上，不占文字那一行的宽度：
+                    // 塞进标题行会把标题向右顶，标题就和下面的摘要错开了。
+                    .overlay(alignment: .topTrailing) {
+                        Circle()
+                            .fill(T.accent)
+                            .frame(width: 6, height: 6)
+                            .offset(x: 1, y: -1)
+                            .opacity(item.visitedAt == nil ? 1 : 0)
+                    }
 
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        // 未读的只有他自己点开才算读过；刷新、切面板都不消。
-                        // 读过的不移除，只隐掉——不然读完一行，标题会向左跳。
-                        Circle()
-                            .fill(T.accent)
-                            .frame(width: 5, height: 5)
-                            .opacity(item.visitedAt == nil ? 1 : 0)
-                            .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }
                         Text(item.headline)
                             .font(.system(size: T.titleSize, weight: .semibold))
                             .foregroundStyle(item.visitedAt == nil ? Color.primary : Color.primary.opacity(0.55))
