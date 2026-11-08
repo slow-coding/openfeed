@@ -15,12 +15,15 @@ final class FeedStore: ObservableObject {
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var prefs: Preferences
     @Published private(set) var lastAdded: Int = 0
+    /// 收藏的条目，新收的在上。来源是 bookmarks.json，不跟着 feed 那两天的窗口过期。
+    @Published private(set) var bookmarks: [Bookmark] = []
     /// 指针停在哪一条上（预览窗靠它决定显示什么）
     @Published var hoveredID: String?
 
     private(set) var config: FeedConfig
 
     private var seen: SeenIndex
+    private var savedIDs: Set<String> = []
     private var retryAfter: Date?
 
     init() {
@@ -29,6 +32,8 @@ final class FeedStore: ObservableObject {
         snapshot = Self.loadSnapshot()
         seen = SeenIndex.load()
         prefs = Preferences.load()
+        bookmarks = BookmarksFile.load()
+        savedIDs = Set(bookmarks.map { $0.id })
         NotificationCenter.default.addObserver(forName: .openFeedCoreLine, object: nil, queue: .main) { note in
             guard let id = note.userInfo?["id"] as? String,
                   let line = note.userInfo?["line"] as? String else { return }
@@ -91,6 +96,51 @@ final class FeedStore: ObservableObject {
 
     var cacheText: String { ImageStore.shared.totalText }
 
+    // MARK: - 收藏（稍后再读）
+
+    func isSaved(_ id: String) -> Bool { savedIDs.contains(id) }
+
+    /// 收藏不动「看过没看过」：收起来的意思是还没读，标记读过是另一件事。
+    func toggleSaved(_ item: FeedItem) {
+        if savedIDs.contains(item.id) {
+            bookmarks.removeAll { $0.id == item.id }
+            savedIDs.remove(item.id)
+        } else {
+            bookmarks.insert(Bookmark(savedAt: Date(), item: item), at: 0)
+            savedIDs.insert(item.id)
+        }
+        BookmarksFile.save(bookmarks)
+    }
+
+    /// 收藏列表按「哪天收的」分节，新的在上。组的不是找到的那一天：
+    /// 这一列是留给自己回头读的排队，收的那天才是它的位置。
+    func savedSections() -> [(day: Date, items: [FeedItem])] {
+        let calendar = Calendar.current
+        var order: [Date] = []
+        var buckets: [Date: [FeedItem]] = [:]
+        for bookmark in bookmarks.sorted(by: { $0.savedAt > $1.savedAt }) {
+            let day = calendar.startOfDay(for: bookmark.savedAt)
+            if buckets[day] == nil { order.append(day) }
+            buckets[day, default: []].append(bookmark.item)
+        }
+        return order.map { ($0, buckets[$0] ?? []) }
+    }
+
+    /// 还留在 feed 里的收藏，内容跟着最新那份走：星数、一句话、看过没看过都会变。
+    /// 已经被裁掉的保持收下来时那份，这正是收藏要的效果。
+    private func syncBookmarkCopies() {
+        guard !bookmarks.isEmpty else { return }
+        var byID: [String: FeedItem] = [:]
+        for item in snapshot.items { byID[item.id] = item }
+        var changed = false
+        for index in bookmarks.indices {
+            guard let fresh = byID[bookmarks[index].id], fresh != bookmarks[index].item else { continue }
+            bookmarks[index].item = fresh
+            changed = true
+        }
+        if changed { BookmarksFile.save(bookmarks) }
+    }
+
     // MARK: - 写
 
     func setHour(_ hour: Int) {
@@ -112,12 +162,19 @@ final class FeedStore: ObservableObject {
     }
 
     func markVisited(_ item: FeedItem) {
-        guard let index = snapshot.items.firstIndex(where: { $0.id == item.id }) else { return }
-        if snapshot.items[index].visitedAt == nil {
-            snapshot.items[index].visitedAt = Date()
+        let now = Date()
+        if let index = snapshot.items.firstIndex(where: { $0.id == item.id }),
+           snapshot.items[index].visitedAt == nil {
+            snapshot.items[index].visitedAt = now
             prefs.noteClick(item)
             prefs.save()
             save()
+        }
+        // 从收藏栏里点开的那条，回来也该是逼下去的——它可能早不在 feed 里了。
+        if let index = bookmarks.firstIndex(where: { $0.id == item.id }),
+           bookmarks[index].item.visitedAt == nil {
+            bookmarks[index].item.visitedAt = now
+            BookmarksFile.save(bookmarks)
         }
     }
 
@@ -390,6 +447,7 @@ final class FeedStore: ObservableObject {
                                         : L.t("搜索全挂了：\(report.first ?? "")", "all searches failed: \(report.first ?? "")"))
             if !rateLimited { retryAfter = Date().addingTimeInterval(15 * 60) }
         }
+        syncBookmarkCopies()
         save()
     }
 

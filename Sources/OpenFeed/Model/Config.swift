@@ -141,6 +141,7 @@ enum Paths {
     static var prefs: URL { root.appendingPathComponent("prefs.json") }
     static var summaries: URL { root.appendingPathComponent("summaries.json") }
     static var ratings: URL { root.appendingPathComponent("ratings.json") }
+    static var bookmarks: URL { root.appendingPathComponent("bookmarks.json") }
     static var readmes: URL { cache.appendingPathComponent("readmes", isDirectory: true) }
     static var cache: URL {
         let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]

@@ -12,6 +12,11 @@ struct FeedRow: View {
     let onRate: (Int) -> Void
     /// 自检用：不真的悬停也能看到悬停时的样子
     var forceHover: Bool = false
+    /// 收藏了没有。书签存在自己的文件里，不跟着 feed 那两天窗口过期。
+    var isSaved: Bool = false
+    var onBookmark: () -> Void
+    /// 收藏栏里关掉拖动：那一列按收的日子排，拖一下会把别的日子的顺序改掉。
+    var allowsDrag: Bool = true
 
     @State private var hovering = false
     @State private var copied = false
@@ -22,6 +27,45 @@ struct FeedRow: View {
     private var seen: Bool { item.visitedAt != nil }
 
     var body: some View {
+        content
+            .onHover { inside in
+                hovering = inside
+                onHover(inside)
+            }
+            .contextMenu {
+                Button(L.t("在浏览器打开", "Open in browser")) { onOpen() }
+                Button(L.t("复制链接与一句话", "Copy link & summary")) { onCopy() }
+                Button(isSaved ? L.t("取消收藏", "Remove from saved")
+                               : L.t("收藏，稍后再读", "Save for later")) { onBookmark() }
+                Divider()
+                Menu(L.t("评分", "Rating")) {
+                    ForEach(1...5, id: \.self) { n in
+                        Button("\(String(repeating: "★", count: n))\(item.rating == n ? L.t("（当前）", " (current)") : "")") {
+                            onRate(n)
+                        }
+                    }
+                    if item.rating > 0 {
+                        Divider()
+                        Button(L.t("清除评分", "Clear rating")) { onRate(0) }
+                    }
+                }
+                if item.isRepo {
+                    Divider()
+                    Button(L.t("不再显示 \(item.title)", "Hide \(item.title)")) { onMute() }
+                }
+            }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if allowsDrag {
+            row.onDrag { NSItemProvider(object: item.id as NSString) }
+        } else {
+            row
+        }
+    }
+
+    private var row: some View {
         Button(action: onOpen) {
             HStack(alignment: .top, spacing: T.rowGap) {
                 // 看过的整个褪下去：头像褪色、标题转细转淡。
@@ -66,42 +110,18 @@ struct FeedRow: View {
                     .frame(height: isDropTarget ? 2 : 0)
             }
             .overlay(alignment: .bottomTrailing) {
-                copyButton
-                    .padding(.trailing, T.pad - 6)
-                    .padding(.bottom, T.rowTop - 4)
-                    .opacity(shown || copied ? 1 : 0)
-                    .allowsHitTesting(shown || copied)
+                HStack(spacing: 2) {
+                    saveButton
+                    copyButton
+                }
+                .padding(.trailing, T.pad - 6)
+                .padding(.bottom, T.rowTop - 4)
+                .opacity(shown || copied ? 1 : 0)
+                .allowsHitTesting(shown || copied)
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { inside in
-            hovering = inside
-            onHover(inside)
-        }
-        .onDrag {
-            NSItemProvider(object: item.id as NSString)
-        }
-        .contextMenu {
-            Button(L.t("在浏览器打开", "Open in browser")) { onOpen() }
-            Button(L.t("复制链接与一句话", "Copy link & summary")) { onCopy() }
-            Divider()
-            Menu(L.t("评分", "Rating")) {
-                ForEach(1...5, id: \.self) { n in
-                    Button("\(String(repeating: "★", count: n))\(item.rating == n ? L.t("（当前）", " (current)") : "")") {
-                        onRate(n)
-                    }
-                }
-                if item.rating > 0 {
-                    Divider()
-                    Button(L.t("清除评分", "Clear rating")) { onRate(0) }
-                }
-            }
-            if item.isRepo {
-                Divider()
-                Button(L.t("不再显示 \(item.title)", "Hide \(item.title)")) { onMute() }
-            }
-        }
     }
 
     /// 右上角那一格：平时是 GitHub 星数，鼠标一停上去就换成 5 颗可点的星。
@@ -143,6 +163,19 @@ struct FeedRow: View {
         if n <= item.rating { return T.star }
         if let hoverStar, n <= hoverStar { return T.star.opacity(0.55) }
         return Color.secondary.opacity(0.45)
+    }
+
+    /// 收藏键：跟复制键一样，停上去才出来；收了就换成实心、强调色。
+    private var saveButton: some View {
+        Button(action: onBookmark) {
+            Image(systemName: isSaved ? "bookmark.fill" : "bookmark")
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(isSaved ? T.accent : Color.secondary)
+                .frame(width: 20, height: 18)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(isSaved ? L.t("取消收藏", "Remove from saved") : L.t("收藏，稍后再读", "Save for later"))
     }
 
     /// 列表行右下角的复制键：跟代码块上那颗一样，停上去才出来。
@@ -222,6 +255,12 @@ struct FeedRow: View {
                 Text("\(String(repeating: "★", count: item.rating))")
                     .foregroundStyle(T.star)
                     .font(.system(size: T.metaSize - 0.5))
+            }
+            if isSaved {
+                separator
+                Image(systemName: "bookmark.fill")
+                    .font(.system(size: T.metaSize - 1.5))
+                    .foregroundStyle(T.accent)
             }
             if item.visitedAt == nil, item.isNewToday {
                 separator

@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 
 enum FeedFilter: String, CaseIterable, Identifiable {
-    case all, repo, release, story
+    case all, repo, release, story, saved
 
     var id: String { rawValue }
 
@@ -12,12 +12,13 @@ enum FeedFilter: String, CaseIterable, Identifiable {
         case .repo: return L.t("仓库", "Repos")
         case .release: return L.t("版本", "Releases")
         case .story: return L.t("讨论", "Discussions")
+        case .saved: return L.t("收藏", "Saved")
         }
     }
 
     var kind: FeedKind? {
         switch self {
-        case .all: return nil
+        case .all, .saved: return nil
         case .repo: return .repo
         case .release: return .release
         case .story: return .story
@@ -31,14 +32,29 @@ struct FeedPanel: View {
     let onRefresh: () -> Void
     let onMenu: (NSView?) -> Void
 
-    @State private var filter: FeedFilter = .all
+    @State private var filter: FeedFilter
     @State private var dropTarget: String?
     /// 自检用：把某一行摆成悬停态
     var forceHoverID: String?
     @State private var menuAnchor = MenuAnchor()
 
+    init(store: FeedStore,
+         onOpen: @escaping (FeedItem) -> Void,
+         onRefresh: @escaping () -> Void,
+         onMenu: @escaping (NSView?) -> Void,
+         forceHoverID: String? = nil,
+         initialFilter: FeedFilter = .all) {
+        self.store = store
+        self.onOpen = onOpen
+        self.onRefresh = onRefresh
+        self.onMenu = onMenu
+        self.forceHoverID = forceHoverID
+        _filter = State(initialValue: initialFilter)
+    }
+
     private var shownSections: [(day: Date, items: [FeedItem])] {
-        store.sections().compactMap { section in
+        if filter == .saved { return store.savedSections() }
+        return store.sections().compactMap { section in
             guard let kind = filter.kind else { return section }
             let kept = section.items.filter { $0.kind == kind }
             return kept.isEmpty ? nil : (section.day, kept)
@@ -54,7 +70,7 @@ struct FeedPanel: View {
             header
             filterBar
             Rectangle().fill(T.hairline).frame(height: 0.5)
-            if store.items.isEmpty {
+            if filter != .saved, store.items.isEmpty {
                 emptyState
             } else {
                 feed
@@ -68,9 +84,9 @@ struct FeedPanel: View {
     private var header: some View {
         HStack(alignment: .top, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(L.t("今天", "Today"))
+                Text(filter == .saved ? L.t("收藏", "Saved") : L.t("今天", "Today"))
                     .font(.system(size: 17, weight: .semibold))
-                Text(statusLine)
+                Text(filter == .saved ? "" : statusLine)
                     .font(.system(size: T.metaSize))
                     .foregroundStyle(store.phase.isRunning ? AnyShapeStyle(T.accent) : AnyShapeStyle(.tertiary))
                     .lineLimit(1)
@@ -150,7 +166,7 @@ struct FeedPanel: View {
 
     private func chip(_ option: FeedFilter) -> some View {
         let selected = filter == option
-        let count = option.kind.map { kind in store.items.filter { $0.kind == kind }.count } ?? store.items.count
+        let count = count(for: option)
         return Button {
             filter = option
         } label: {
@@ -173,13 +189,24 @@ struct FeedPanel: View {
         .buttonStyle(.plain)
     }
 
+    private func count(for option: FeedFilter) -> Int {
+        switch option {
+        case .all: return store.items.count
+        case .saved: return store.bookmarks.count
+        case .repo, .release, .story:
+            guard let kind = option.kind else { return 0 }
+            return store.items.filter { $0.kind == kind }.count
+        }
+    }
+
     // MARK: - 列表
 
     private var feed: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if shownSections.isEmpty {
-                    Text(L.t("这一类今天没有", "Nothing in this lane today"))
+                    Text(filter == .saved ? L.t("还没收藏过", "Nothing saved yet")
+                                          : L.t("这一类今天没有", "Nothing in this lane today"))
                         .font(.system(size: T.metaSize))
                         .foregroundStyle(.tertiary)
                         .frame(maxWidth: .infinity, alignment: .center)
@@ -209,9 +236,18 @@ struct FeedPanel: View {
                                 }
                             },
                             onRate: { stars in store.setRating(stars, for: item) },
-                            forceHover: forceHoverID == item.id
+                            forceHover: forceHoverID == item.id,
+                            isSaved: store.isSaved(item.id),
+                            onBookmark: {
+                                store.toggleSaved(item)
+                                // 在收藏那一栏里取消收藏，这条当场就该走：指针跟着离开，预览也收。
+                                if store.hoveredID == item.id, filter == .saved { store.setHover(nil) }
+                            },
+                            // 收藏列表不是「今天」那一列，拖着重排没意义。
+                            allowsDrag: filter != .saved
                         )
-                        .onDrop(of: [.text], delegate: RowDropDelegate(
+                        .modifier(FeedRowDrop(
+                            enabled: filter != .saved,
                             target: item, day: section.day, store: store, dropTarget: $dropTarget
                         ))
                         Rectangle()
@@ -221,7 +257,9 @@ struct FeedPanel: View {
                     }
                 }
                 if !shownSections.isEmpty {
-                    Text(L.t("最近 2 天 · 共 \(totalShown) 条", "last 2 days · \(totalShown) items"))
+                    Text(filter == .saved
+                         ? L.t("共 \(totalShown) 条收藏", "\(totalShown) saved")
+                         : L.t("最近 2 天 · 共 \(totalShown) 条", "last 2 days · \(totalShown) items"))
                         .font(.system(size: T.metaSize))
                         .foregroundStyle(.quaternary)
                         .frame(maxWidth: .infinity, alignment: .center)
@@ -259,6 +297,25 @@ struct FeedPanel: View {
 /// 让 ⋯ 菜单贴着按钮弹：SwiftUI 的 Menu 在这个面板里会被裁掉，所以用 AppKit 锚点。
 final class MenuAnchor {
     weak var view: NSView?
+}
+
+/// 只有「今天」那一栏的记录能重排；收藏栏里 drop 关掉，免得把别的日子挪一遍。
+private struct FeedRowDrop: ViewModifier {
+    let enabled: Bool
+    let target: FeedItem
+    let day: Date
+    let store: FeedStore
+    @Binding var dropTarget: String?
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.onDrop(of: [.text], delegate: RowDropDelegate(
+                target: target, day: day, store: store, dropTarget: $dropTarget
+            ))
+        } else {
+            content
+        }
+    }
 }
 
 private struct MenuAnchorView: NSViewRepresentable {

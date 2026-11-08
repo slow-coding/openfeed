@@ -17,6 +17,8 @@ final class PreviewController {
     private var currentItem: FeedItem?
     private var onOpen: ((FeedItem) -> Void)?
     private var onRate: ((FeedItem, Int) -> Void)?
+    private var isSaved: ((FeedItem) -> Bool)?
+    private var onBookmark: ((FeedItem) -> Void)?
 
     var isShown: Bool { panel?.isVisible ?? false }
 
@@ -28,10 +30,14 @@ final class PreviewController {
 
     func show(item: FeedItem, beside window: NSWindow,
               onOpen: @escaping (FeedItem) -> Void,
-              onRate: @escaping (FeedItem, Int) -> Void = { _, _ in }) {
+              onRate: @escaping (FeedItem, Int) -> Void = { _, _ in },
+              isSaved: @escaping (FeedItem) -> Bool = { _ in false },
+              onBookmark: @escaping (FeedItem) -> Void = { _ in }) {
         anchorWindow = window
         self.onOpen = onOpen
         self.onRate = onRate
+        self.isSaved = isSaved
+        self.onBookmark = onBookmark
 
         let wasVisible = panel?.isVisible == true
         let sameItem = currentItem?.id == item.id && wasVisible
@@ -45,6 +51,15 @@ final class PreviewController {
         let rate: (Int) -> Void = { [weak self] stars in
             guard let self, let item = self.currentItem else { return }
             self.onRate?(item, stars)
+        }
+        // 卡是按条目 id 重建的，所以这两条每次都按「当前这一条」算。
+        let savedFlag: () -> Bool = { [weak self] in
+            guard let self, let item = self.currentItem else { return false }
+            return self.isSaved?(item) ?? false
+        }
+        let bookmark: () -> Void = { [weak self] in
+            guard let self, let item = self.currentItem else { return }
+            self.onBookmark?(item)
         }
 
         if panel == nil {
@@ -65,7 +80,8 @@ final class PreviewController {
             self.panel = panel
 
             let model = PreviewModel(item: item)
-            let host = NSHostingView(rootView: PreviewCard(model: model, onOpen: open, onRate: rate))
+            let host = NSHostingView(rootView: PreviewCard(model: model, onOpen: open, onRate: rate,
+                                                          isSaved: savedFlag, onBookmark: bookmark))
             host.frame = NSRect(origin: .zero, size: Self.size)
             panel.contentView = host
             self.host = host

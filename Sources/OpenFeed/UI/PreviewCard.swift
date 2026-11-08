@@ -13,13 +13,17 @@ struct PreviewCard: View {
     @ObservedObject var model: PreviewModel
     let onOpen: () -> Void
     var onRate: (Int) -> Void = { _ in }
+    /// 卡上也放一颗书签：看完这条当场决定留着，不用再回列表里找那一行。
+    var isSaved: () -> Bool = { false }
+    var onBookmark: () -> Void = {}
 
     static let width: CGFloat = 380
     static let imageHeight: CGFloat = 196
 
     var body: some View {
         ZStack {
-            CardBody(item: model.item, onOpen: onOpen, onRate: onRate)
+            CardBody(item: model.item, onOpen: onOpen, onRate: onRate,
+                     isSaved: isSaved(), onBookmark: onBookmark)
                 .id(model.item.id)
                 .transition(.opacity)
         }
@@ -32,17 +36,22 @@ private struct CardBody: View {
     let item: FeedItem
     let onOpen: () -> Void
     var onRate: (Int) -> Void = { _ in }
+    var onBookmark: () -> Void = {}
 
     @State private var image: NSImage?
     @State private var coreLine: String?
     @State private var rating: Int
+    @State private var saved: Bool
     @State private var hoverStar: Int?
 
-    init(item: FeedItem, onOpen: @escaping () -> Void, onRate: @escaping (Int) -> Void = { _ in }) {
+    init(item: FeedItem, onOpen: @escaping () -> Void, onRate: @escaping (Int) -> Void = { _ in },
+         isSaved: Bool = false, onBookmark: @escaping () -> Void = {}) {
         self.item = item
         self.onOpen = onOpen
         self.onRate = onRate
+        self.onBookmark = onBookmark
         _rating = State(initialValue: item.rating)
+        _saved = State(initialValue: isSaved)
     }
 
     var body: some View {
@@ -217,7 +226,23 @@ private struct CardBody: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 8)
+            saveButton
             stars
         }
+    }
+
+    private var saveButton: some View {
+        Button {
+            saved.toggle()
+            onBookmark()
+        } label: {
+            Image(systemName: saved ? "bookmark.fill" : "bookmark")
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(saved ? T.accent : Color.secondary)
+                .frame(width: 18, height: 14)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(saved ? L.t("取消收藏", "Remove from saved") : L.t("收藏，稍后再读", "Save for later"))
     }
 }

@@ -11,6 +11,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var isRefreshing = false
     private var observers: [AnyCancellable] = []
     private let preview = PreviewController()
+    private lazy var tip = HoverTip(text: { [weak self] in self?.tooltip() ?? "" },
+                                   anchor: { [weak self] in self?.statusButtonFrame })
     private var prefsWindow: PreferencesWindowController?
     private var hoverWork: DispatchWorkItem?
 
@@ -28,6 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .store(in: &observers)
         setupStatusItem()
         setupPopover()
+        tip.start()
         observe()
         render()
         tick()
@@ -117,7 +120,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             button.attributedTitle = NSAttributedString(string: "")
         }
-        button.toolTip = tooltip()
+        tip.refreshIfShown()
+    }
+
+    private var statusButtonFrame: NSRect? {
+        guard let button = statusItem.button, let window = button.window else { return nil }
+        return window.convertToScreen(button.convert(button.bounds, to: nil))
     }
 
     private func tooltip() -> String {
@@ -169,6 +177,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func togglePopover() {
+        tip.hide()
         guard let button = statusItem.button else { return }
         if popover.isShown {
             popover.performClose(nil)
@@ -200,6 +209,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.preview.hide()
             }, onRate: { [weak self] item, stars in
                 self?.store.setRating(stars, for: item)
+            }, isSaved: { [weak self] item in
+                self?.store.isSaved(item.id) ?? false
+            }, onBookmark: { [weak self] item in
+                self?.store.toggleSaved(item)
             })
         }
         hoverWork = work
@@ -362,6 +375,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NotificationCenter.default.addObserver(
             forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
         ) { [weak self] _ in
+            self?.tip.hide()
             self?.popover.performClose(nil)
             self?.preview.hide()
         }

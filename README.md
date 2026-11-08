@@ -12,6 +12,7 @@ GitHub search answers "what exists". What you need each morning is "what changed
 
 - **Hover a row** — a card shows the repository's key image from its README, a one-line summary of what it actually does, and the two reasons it scored where it did.
 - **Click** — opens it in the browser.
+- **Bookmark** — the bookmark button on a row (or on the card) files it away for later. The **Saved** chip switches the panel to just what you filed, grouped by the day you filed it. Saved rows do not expire with the feed's two-day window: the bookmark list keeps its own copy of each item.
 - **Five stars under the card** — rating the row retrains the ranking; so does dragging a row above another.
 - **Preferences you can read** — a plain Markdown file, one line per thing you care about. No hidden weights to reverse-engineer.
 
@@ -79,7 +80,7 @@ The whole feed is defined by one JSON file, `~/Library/Application Support/OpenF
 
 State, all local:
 
-- `~/Library/Application Support/OpenFeed/` — `config.json`, `preferences.md`, `feed.json` (current panel), `seen.json` (every repo it has seen, with the star count at that time), `prefs.json` (learned weights), `summaries.json`, `ratings.json`.
+- `~/Library/Application Support/OpenFeed/` — `config.json`, `preferences.md`, `feed.json` (current panel), `seen.json` (every repo it has seen, with the star count at that time), `prefs.json` (learned weights), `summaries.json`, `ratings.json`, `bookmarks.json` (saved items, whole rows so they outlive the feed).
 - `~/Library/Caches/OpenFeed/` — downloaded images, READMEs, avatars. Safe to delete; re-fetched on demand. Images are pruned to the current and previous day after every fetch, so the cache does not grow without bound.
 
 Deleting `seen.json` makes the app forget every repository it has seen.
@@ -93,6 +94,7 @@ OpenFeed --probe --fetch                    # fetch once, print per-query hit co
 OpenFeed --probe --snapshot /tmp/shots      # render the panel offscreen, dark + light
 OpenFeed --probe --dump --schedule          # read what is on disk, plus the 9am rule cases
 OpenFeed --probe --images                   # time image resolution for the top rows
+OpenFeed --probe --saved-check              # bookmark: saved, on disk, survives the feed trim, unsaved
 ```
 
 The interface is bilingual (English and Chinese) and follows the system language. Switch it in the menu — **Language** → *Follow system / English / 中文* — or pin it with `uiLang` in `config.json`. Model-written one-liners follow the same setting, and cached ones are kept per language so a switch never leaves Chinese text in an English panel. `OPENFEED_LANG=en` overrides everything, which is how the screenshots above were rendered.

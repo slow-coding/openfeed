@@ -215,6 +215,65 @@ enum Probe {
             }
         }
 
+        // 收藏：收了之后能在盘上看到、能在收藏栏里看到，收一条 30 天前的也照样在。
+        if arguments.contains("--saved-check") {
+            var steps: [[String: Any]] = []
+            if let first = store.sections().first?.items.first {
+                let wasSaved = store.isSaved(first.id)
+                if wasSaved { store.toggleSaved(first) }
+                store.toggleSaved(first)
+                steps.append([
+                    "step": "save",
+                    "title": first.title,
+                    "isSaved": store.isSaved(first.id),
+                    "count": store.bookmarks.count,
+                    "onDisk": BookmarksFile.load().contains { $0.id == first.id },
+                    "inShelf": store.savedSections().contains { $0.items.contains { $0.id == first.id } },
+                    "visitedUntouched": store.item(first.id)?.visitedAt == first.visitedAt
+                ])
+
+                // feed 只留两天（Merge.keepDays），收藏得不跟着没：拿一条 30 天前的验。
+                let old = FeedItem(
+                    id: "probe:saved-old", kind: .repo, title: "saved-old", subtitle: "probe",
+                    summary: "", url: URL(string: "https://example.com")!, imageURL: nil, avatarURL: nil,
+                    stars: 1, language: "Swift", starsDelta: 1,
+                    createdAt: Date().addingTimeInterval(-40 * 86_400),
+                    foundAt: Date().addingTimeInterval(-30 * 86_400), lane: "probe"
+                )
+                store.toggleSaved(old)
+                store.markVisited(old)
+                let shelfCopy = store.savedSections().flatMap { $0.items }.first { $0.id == old.id }
+                steps.append([
+                    "step": "survivesTrim",
+                    "inFeed": store.item(old.id) != nil,
+                    "inShelf": shelfCopy != nil,
+                    "readFromShelf": shelfCopy?.visitedAt != nil,
+                    "onDisk": BookmarksFile.load().count
+                ])
+                store.toggleSaved(old)
+                store.toggleSaved(first)
+                let offOK = !store.isSaved(first.id) && store.bookmarks.isEmpty
+                if wasSaved { store.toggleSaved(first) }
+                steps.append([
+                    "step": "unsave",
+                    "unsaveCleared": offOK,
+                    "savedCount": store.bookmarks.count,
+                    "leftOnDisk": BookmarksFile.load().count,
+                    "oldGone": !BookmarksFile.load().contains { $0.id == old.id }
+                ])
+            }
+            report["savedCheck"] = steps
+        }
+
+        // 截图前先收几条，不然收藏那一栏是空的。
+        if let index = arguments.firstIndex(of: "--saved-seed"), index + 1 < arguments.count,
+           let count = Int(arguments[index + 1]) {
+            for item in store.sections().flatMap({ $0.items }).prefix(count) where !store.isSaved(item.id) {
+                store.toggleSaved(item)
+            }
+            report["savedSeed"] = store.bookmarks.count
+        }
+
         if arguments.contains("--images") {
             var results: [[String: Any]] = []
             for item in today.filter({ $0.kind == .repo }).prefix(5) {
@@ -246,13 +305,33 @@ enum Probe {
             }
         }
 
+        if let index = arguments.firstIndex(of: "--tip"), index + 1 < arguments.count {
+            // 悬停提示那张胶囊离屏画一张：字号、留白、字有没有被切，看这个。
+            let pill = PillView()
+            let size = pill.fit(arguments[index + 1])
+            pill.frame = NSRect(origin: .zero, size: size)
+            if let rep = pill.bitmapImageRepForCachingDisplay(in: pill.bounds) {
+                pill.cacheDisplay(in: pill.bounds, to: rep)
+                let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("tip.png")
+                if let data = rep.representation(using: .png, properties: [:]), (try? data.write(to: url)) != nil {
+                    report["tipPNG"] = url.path
+                    report["tipSize"] = "\(size.width)x\(size.height)"
+                }
+            }
+        }
+
         if let index = arguments.firstIndex(of: "--snapshot"), index + 1 < arguments.count {
             let directory = URL(fileURLWithPath: arguments[index + 1])
             try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             for (name, appearance) in [("panel-dark", NSAppearance(named: .darkAqua)),
                                        ("panel-light", NSAppearance(named: .aqua))] {
-                if let data = await render(store: store, appearance: appearance) {
-                    try? data.write(to: directory.appendingPathComponent("\(name).png"))
+                let filters: [(String, FeedFilter)] = arguments.contains("--filter-saved")
+                    ? [("saved", .saved)] : [("", .all)]
+                for (suffix, filter) in filters {
+                    let file = suffix.isEmpty ? name : "\(name)-\(suffix)"
+                    if let data = await render(store: store, appearance: appearance, filter: filter) {
+                        try? data.write(to: directory.appendingPathComponent("\(file).png"))
+                    }
                 }
             }
             report["snapshotDir"] = directory.path
@@ -265,7 +344,8 @@ enum Probe {
             _ = await KeyImage.display(item)
             for (name, appearance) in [("preview-dark", NSAppearance(named: .darkAqua)),
                                        ("preview-light", NSAppearance(named: .aqua))] {
-                if let data = await renderPreview(item: item, appearance: appearance) {
+                if let data = await renderPreview(item: item, appearance: appearance,
+                                                 saved: BookmarksFile.load().contains { $0.id == item.id }) {
                     try? data.write(to: directory.appendingPathComponent("\(name).png"))
                 }
             }
@@ -330,10 +410,11 @@ enum Probe {
     }
 
     @MainActor
-    private static func renderPreview(item: FeedItem, appearance: NSAppearance?) async -> Data? {
+    private static func renderPreview(item: FeedItem, appearance: NSAppearance?,
+                                      saved: Bool = false) async -> Data? {
         var size = PreviewController.size
         let root = BackdropView(frame: NSRect(origin: .zero, size: size))
-        let card = PreviewCard(model: PreviewModel(item: item), onOpen: {})
+        let card = PreviewCard(model: PreviewModel(item: item), onOpen: {}, isSaved: { saved })
         let host = NSHostingView(rootView: card)
         host.frame = NSRect(x: 0, y: 0, width: size.width, height: size.height)
         host.layoutSubtreeIfNeeded()
@@ -373,7 +454,8 @@ enum Probe {
 
     /// 把一个真的窗口摆到屏幕外再截图：这样 SwiftUI 的异步任务（缩略图）才会真的跑。
     @MainActor
-    private static func render(store: FeedStore, appearance: NSAppearance?) async -> Data? {
+    private static func render(store: FeedStore, appearance: NSAppearance?,
+                              filter: FeedFilter = .all) async -> Data? {
         let size = NSSize(width: T.width, height: T.height)
         // 底色要现画，不能用 layer 的 cgColor：它是赋值那一刻的解析结果，切到浅色也不会变。
         let root = BackdropView(frame: NSRect(origin: .zero, size: size))
@@ -391,7 +473,8 @@ enum Probe {
             onRefresh: {},
             onMenu: { _ in },
             forceHoverID: CommandLine.arguments.contains("--hover")
-                ? store.sections().first?.items.first?.id : nil
+                ? store.sections().first?.items.first?.id : nil,
+            initialFilter: filter
         )
         let host = NSHostingView(rootView: panel)
         host.frame = root.bounds
