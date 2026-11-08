@@ -43,13 +43,16 @@ struct FeedPanel: View {
          onRefresh: @escaping () -> Void,
          onMenu: @escaping (NSView?) -> Void,
          forceHoverID: String? = nil,
-         initialFilter: FeedFilter = .all) {
+         initialFilter: FeedFilter? = nil) {
         self.store = store
         self.onOpen = onOpen
         self.onRefresh = onRefresh
         self.onMenu = onMenu
         self.forceHoverID = forceHoverID
-        _filter = State(initialValue: initialFilter)
+        // 选过的栏记在盘上：popover 关掉再开不该又跳回「全部」，
+        // 也不能靠 @State 能不能活下来这种没人保证的事。
+        let stored = UserDefaults.standard.string(forKey: "feedFilter").flatMap(FeedFilter.init(rawValue:))
+        _filter = State(initialValue: initialFilter ?? stored ?? .all)
     }
 
     private var shownSections: [(day: Date, items: [FeedItem])] {
@@ -162,6 +165,9 @@ struct FeedPanel: View {
         }
         .padding(.horizontal, T.pad)
         .padding(.bottom, 11)
+        .onChange(of: filter) { next in
+            UserDefaults.standard.set(next.rawValue, forKey: "feedFilter")
+        }
     }
 
     private func chip(_ option: FeedFilter) -> some View {
