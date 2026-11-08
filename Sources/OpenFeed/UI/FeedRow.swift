@@ -19,26 +19,22 @@ struct FeedRow: View {
     @State private var hoverStar: Int?
 
     private var shown: Bool { hovering || forceHover }
+    private var seen: Bool { item.visitedAt != nil }
 
     var body: some View {
         Button(action: onOpen) {
             HStack(alignment: .top, spacing: T.rowGap) {
+                // 看过的整个褪下去：头像褪色、标题转细转淡。
+                // 不再另加未读点——那一行本来就有「·」分隔点，再叠一个圆点认不出哪个是哪个。
                 RowIcon(item: item)
-                    // 未读点挂在头像角上，不占文字那一行的宽度：
-                    // 塞进标题行会把标题向右顶，标题就和下面的摘要错开了。
-                    .overlay(alignment: .topTrailing) {
-                        Circle()
-                            .fill(T.accent)
-                            .frame(width: 6, height: 6)
-                            .offset(x: 1, y: -1)
-                            .opacity(item.visitedAt == nil ? 1 : 0)
-                    }
+                    .grayscale(seen ? 0.9 : 0)
+                    .opacity(seen ? 0.5 : 1)
 
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(item.headline)
-                            .font(.system(size: T.titleSize, weight: .semibold))
-                            .foregroundStyle(item.visitedAt == nil ? Color.primary : Color.primary.opacity(0.55))
+                            .font(.system(size: T.titleSize, weight: seen ? .regular : .semibold))
+                            .foregroundStyle(seen ? Color.primary.opacity(0.5) : Color.primary)
                             .lineLimit(1)
                             .truncationMode(.tail)
                         Spacer(minLength: 4)
@@ -50,11 +46,13 @@ struct FeedRow: View {
                         Text(summary)
                             .font(.system(size: T.summarySize))
                             .foregroundStyle(.secondary)
+                            .opacity(seen ? 0.62 : 1)
                             .lineLimit(item.isRepo ? 2 : 1)
                             .multilineTextAlignment(.leading)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     meta
+                        .opacity(seen ? 0.62 : 1)
                 }
                 .frame(width: T.textColumn, alignment: .leading)
             }
