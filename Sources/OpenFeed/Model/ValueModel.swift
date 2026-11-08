@@ -6,7 +6,23 @@ struct Preferences: Codable {
     var weights: [String: Double] = [:]
     var pairs: Int = 0
     var clicks: Int = 0
+    var copies: Int = 0
+    var mutes: Int = 0
     var updatedAt: Date = Date()
+
+    init() {}
+
+    /// 老的 prefs.json 里没有 copies / mutes，缺了就按 0——不能因为多了两个计数
+    /// 就把之前学到的权重整张丢掉。
+    init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        weights = try box.decodeIfPresent([String: Double].self, forKey: .weights) ?? [:]
+        pairs = try box.decodeIfPresent(Int.self, forKey: .pairs) ?? 0
+        clicks = try box.decodeIfPresent(Int.self, forKey: .clicks) ?? 0
+        copies = try box.decodeIfPresent(Int.self, forKey: .copies) ?? 0
+        mutes = try box.decodeIfPresent(Int.self, forKey: .mutes) ?? 0
+        updatedAt = try box.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
+    }
 
     static func load() -> Preferences {
         guard let data = try? Data(contentsOf: Paths.prefs),
@@ -66,14 +82,40 @@ struct Preferences: Codable {
         updatedAt = Date()
     }
 
-    /// 点开一条 = 弱信号，比拖拽轻一个量级。
-    mutating func noteClick(_ item: FeedItem) {
-        let key = "lane:\(item.lane)"
-        var next = (weights[key] ?? 0) + 0.04
+    private mutating func bump(_ key: String, _ delta: Double) {
+        var next = (weights[key] ?? 0) + delta
         next = min(1.6, max(-1.6, next))
-        weights[key] = next
-        if item.isExploration { next = (weights["explore"] ?? 0) + 0.02; weights["explore"] = next }
+        weights[key] = abs(next) < 0.01 ? nil : next
+    }
+
+    /// 点开一条 = 弱信号，比拖拽轻一个量级。
+    /// 不只记是哪条线，也记是哪类东西、哪种语言——不然学到的只有「我常看 AI 线」，
+    /// 学不到「我常看 Rust 的 CLI 工具」。
+    mutating func noteClick(_ item: FeedItem) {
+        bump("lane:\(item.lane)", 0.04)
+        bump("kind:\(item.kind.rawValue)", 0.01)
+        if let lang = item.language, !lang.isEmpty { bump("lang:\(lang)", 0.01) }
+        if item.isExploration { bump("explore", 0.02) }
         clicks += 1
+        updatedAt = Date()
+    }
+
+    /// 复制 = 比点开硬的信号：点开是「看一眼」，复制是「要拿去用」。
+    mutating func noteCopy(_ item: FeedItem) {
+        bump("lane:\(item.lane)", 0.09)
+        bump("kind:\(item.kind.rawValue)", 0.03)
+        if let lang = item.language, !lang.isEmpty { bump("lang:\(lang)", 0.04) }
+        if item.isExploration { bump("explore", 0.03) }
+        copies += 1
+        updatedAt = Date()
+    }
+
+    /// 静音 = 负信号，别让同一条线继续往上顶。
+    mutating func noteMute(_ item: FeedItem) {
+        bump("lane:\(item.lane)", -0.12)
+        bump("kind:\(item.kind.rawValue)", -0.04)
+        if let lang = item.language, !lang.isEmpty { bump("lang:\(lang)", -0.03) }
+        mutes += 1
         updatedAt = Date()
     }
 
@@ -87,6 +129,7 @@ enum ValueModel {
         var f: [String: Double] = [:]
         f["kind:\(item.kind.rawValue)"] = 1
         f["lane:\(item.lane)"] = 1
+        if let lang = item.language, !lang.isEmpty { f["lang:\(lang)"] = 1 }
         if item.isExploration { f["explore"] = 1 }
 
         switch item.kind {

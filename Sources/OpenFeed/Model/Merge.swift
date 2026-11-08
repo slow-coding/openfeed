@@ -98,7 +98,7 @@ enum Merge {
                 language: hit.language,
                 starsDelta: delta,
                 createdAt: hit.createdAt,
-                foundAt: now,
+                foundAt: existingItem?.foundAt ?? now,
                 lane: hit.lane,
                 visitedAt: existingItem?.visitedAt,
                 isExploration: exploration
@@ -180,24 +180,15 @@ enum Merge {
             for item in fresh where !keep.contains(item.id) {
                 byID.removeValue(forKey: item.id)
             }
+            // 报「新增几条」要报真上屏面的条数，不能报搜到的条数。
+            added = fresh.filter { byID[$0.id] != nil }.count
         }
 
         let cutoff = now.addingTimeInterval(-Double(keepDays) * 86_400)
         var items = byID.values.filter { $0.foundAt >= cutoff }
 
-        // 一天最多留 60 条：一天里手动点多几次，不能越堆越多。
-        let todayKeyForCap = ImageStore.dayKey(now)
-        let todayItems = items.filter { ImageStore.dayKey($0.foundAt) == todayKeyForCap }
-        if todayItems.count > 60 {
-            let keep = Set(todayItems.sorted { lhs, rhs in
-                if (lhs.visitedAt != nil) != (rhs.visitedAt != nil) { return lhs.visitedAt != nil }
-                return lhs.value > rhs.value
-            }.prefix(60).map { $0.id })
-            for item in todayItems where !keep.contains(item.id) {
-                byID.removeValue(forKey: item.id)
-            }
-            items = items.filter { keep.contains($0.id) || ImageStore.dayKey($0.foundAt) != todayKeyForCap }
-        }
+        // 今天的一律不裁：新扫到的是往顶上叠、把旧的往下挤，不是把已经见过的刷掉。
+        // 只有 days 窗口（keepDays）和总量安全线上限会减，见下。
 
         // 偏好会变：每次拉取都按当前权重重算一遍价值，排序才是「动态」的。
         for index in items.indices {

@@ -6,6 +6,7 @@ struct FeedRow: View {
     let item: FeedItem
     let isDropTarget: Bool
     let onOpen: () -> Void
+    let onCopy: () -> Void
     let onMute: () -> Void
     let onHover: (Bool) -> Void
     let onRate: (Int) -> Void
@@ -26,6 +27,13 @@ struct FeedRow: View {
 
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        // 未读的只有他自己点开才算读过；刷新、切面板都不消。
+                        // 读过的不移除，只隐掉——不然读完一行，标题会向左跳。
+                        Circle()
+                            .fill(T.accent)
+                            .frame(width: 5, height: 5)
+                            .opacity(item.visitedAt == nil ? 1 : 0)
+                            .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }
                         Text(item.headline)
                             .font(.system(size: T.titleSize, weight: .semibold))
                             .foregroundStyle(item.visitedAt == nil ? Color.primary : Color.primary.opacity(0.55))
@@ -76,10 +84,7 @@ struct FeedRow: View {
         }
         .contextMenu {
             Button(L.t("在浏览器打开", "Open in browser")) { onOpen() }
-            Button(L.t("复制链接与一句话", "Copy link & summary")) {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(item.copyText, forType: .string)
-            }
+            Button(L.t("复制链接与一句话", "Copy link & summary")) { onCopy() }
             Divider()
             Menu(L.t("评分", "Rating")) {
                 ForEach(1...5, id: \.self) { n in
@@ -145,6 +150,7 @@ struct FeedRow: View {
         Button {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(item.copyText, forType: .string)
+            onCopy()
             copied = true
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copied = false }
         } label: {

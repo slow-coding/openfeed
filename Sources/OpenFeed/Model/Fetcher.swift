@@ -59,7 +59,7 @@ struct Fetcher {
 
     // MARK: - GitHub 搜索
 
-    func search(_ query: QueryConfig, now: Date) async throws -> [RepoHit] {
+    func search(_ query: QueryConfig, now: Date, page: Int = 1) async throws -> [RepoHit] {
         let since = Self.day(now.addingTimeInterval(-Double(query.days) * 86_400))
         let recent = Self.day(now.addingTimeInterval(-7 * 86_400))
         let text = query.q
@@ -72,7 +72,8 @@ struct Fetcher {
             URLQueryItem(name: "q", value: text),
             URLQueryItem(name: "sort", value: query.sort),
             URLQueryItem(name: "order", value: "desc"),
-            URLQueryItem(name: "per_page", value: String(min(query.limit, 50)))
+            URLQueryItem(name: "per_page", value: String(min(query.limit, 50))),
+            URLQueryItem(name: "page", value: String(max(1, page)))
         ]
         guard let url = components.url else { return [] }
         var request = URLRequest(url: url)
@@ -195,12 +196,13 @@ struct Fetcher {
 
     // MARK: - Hacker News
 
-    func stories(query: String, since: Date, minimumPoints: Int = 40) async -> [StoryHit] {
+    func stories(query: String, since: Date, minimumPoints: Int = 40, page: Int = 0) async -> [StoryHit] {
         var components = URLComponents(string: "https://hn.algolia.com/api/v1/search")
         components?.queryItems = [
             URLQueryItem(name: "query", value: query),
             URLQueryItem(name: "tags", value: "story"),
             URLQueryItem(name: "hitsPerPage", value: "8"),
+            URLQueryItem(name: "page", value: String(max(0, page))),
             URLQueryItem(
                 name: "numericFilters",
                 value: "created_at_i>\(Int(since.timeIntervalSince1970)),points>\(minimumPoints)"

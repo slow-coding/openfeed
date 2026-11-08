@@ -121,6 +121,18 @@ final class FeedStore: ObservableObject {
         }
     }
 
+    /// 复制 = 要拿去用的信号。算读过了，也记偏好——比点开重一档。
+    /// 真往剪贴板里写的事由界面做，这里只管记账：模型层不该 import AppKit。
+    func recordCopy(_ item: FeedItem) {
+        guard let index = snapshot.items.firstIndex(where: { $0.id == item.id }) else { return }
+        if snapshot.items[index].visitedAt == nil {
+            snapshot.items[index].visitedAt = Date()
+        }
+        prefs.noteCopy(item)
+        prefs.save()
+        save()
+    }
+
     func markAllVisited() {
         let now = Date()
         for index in snapshot.items.indices where snapshot.items[index].visitedAt == nil {
@@ -136,6 +148,9 @@ final class FeedStore: ObservableObject {
             seen.save()
         }
         snapshot.items.removeAll { $0.id == item.id }
+        // 静音也是信号：这条线往后少推。
+        prefs.noteMute(item)
+        prefs.save()
         save()
     }
 
@@ -258,10 +273,18 @@ final class FeedStore: ObservableObject {
         let queries = config.queries.filter { authorized || !$0.needsAuth }
         let total = queries.count
 
+        // 手动刷新 = 再掃一遍：第一页照拉（防漏新爆款），再接一页更深的结果。
+        // 连戳几次刷新就是往后翻页，不会每轮拿回同一批——这就是「不够看再掃一下」。
+        // 未认证时搜索额度只有 10 次/分钟，翻页会把第一页也拖成 403，所以只在认证后翻。
+        let deepPage: Int? = manual ? 2 + (snapshot.scanRound % 8) : nil
+        // 未认证时搜索额度只有 10 次/分钟，只有前三条线翻深页，不然第一页也会被拖成 403。
+        let deepBudget = authorized ? queries.count : 3
+
         phase = .running(L.t("搜索 0/\(total)", "search 0/\(total)"))
 
         async let releaseHits = loadReleases(fetcher: fetcher, since: now.addingTimeInterval(-14 * 86_400))
-        async let storyHits = loadStories(fetcher: fetcher, since: now.addingTimeInterval(-14 * 86_400))
+        async let storyHits = loadStories(fetcher: fetcher, since: now.addingTimeInterval(-14 * 86_400),
+                                          page: deepPage.map { $0 - 1 })
 
         var repos: [RepoHit] = []
         var report: [String] = []
@@ -270,12 +293,20 @@ final class FeedStore: ObservableObject {
         var rateLimited = false
 
         // 三条一并发：一条 0.8 秒，串着跑就是十几秒的转圈。
-        for chunk in queries.chunked(3) {
+        for chunk in Array(queries.enumerated()).chunked(3) {
             if rateLimited { break }
             let results = await withTaskGroup(of: (QueryConfig, Result<[RepoHit], Error>).self) { group in
-                for query in chunk {
+                for (index, query) in chunk {
+                    let deeper = index < deepBudget ? deepPage : nil
                     group.addTask {
-                        do { return (query, .success(try await fetcher.search(query, now: now))) }
+                        do {
+                            var hits = try await fetcher.search(query, now: now)
+                            // 深页拿不到只算「这一轮没有库存」，不算这条线挂了。
+                            if let deeper, let more = try? await fetcher.search(query, now: now, page: deeper) {
+                                hits.append(contentsOf: more)
+                            }
+                            return (query, .success(hits))
+                        }
                         catch { return (query, .failure(error)) }
                     }
                 }
@@ -332,7 +363,8 @@ final class FeedStore: ObservableObject {
             report: report,
             order: merged.order,
             lastCacheSweep: snapshot.lastCacheSweep,
-            lastCacheSweepCount: snapshot.lastCacheSweepCount
+            lastCacheSweepCount: snapshot.lastCacheSweepCount,
+            scanRound: manual ? snapshot.scanRound + 1 : snapshot.scanRound
         )
 
         if succeeded {
@@ -380,11 +412,17 @@ final class FeedStore: ObservableObject {
         return all.sorted { $0.publishedAt > $1.publishedAt }
     }
 
-    private func loadStories(fetcher: Fetcher, since: Date) async -> [StoryHit] {
+    private func loadStories(fetcher: Fetcher, since: Date, page: Int? = nil) async -> [StoryHit] {
         var all: [StoryHit] = []
         await withTaskGroup(of: [StoryHit].self) { group in
             for query in config.stories {
-                group.addTask { await fetcher.stories(query: query, since: since) }
+                group.addTask {
+                    var hits = await fetcher.stories(query: query, since: since)
+                    if let page, !hits.isEmpty {
+                        hits.append(contentsOf: await fetcher.stories(query: query, since: since, page: page))
+                    }
+                    return hits
+                }
             }
             for await hits in group {
                 all.append(contentsOf: hits)

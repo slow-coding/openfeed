@@ -42,6 +42,23 @@ struct PreferencesView: View {
     @State var text: String
     let onSave: (String) -> Void
     @State private var dirty = false
+    @State private var learned = Preferences.load()
+
+    /// 它到底记住了什么，写在这里给他看：看不见的记忆等于没学。
+    private var learnedLine: String {
+        var parts: [String] = []
+        if learned.clicks > 0 { parts.append(L.t("打开 \(learned.clicks)", "opened \(learned.clicks)")) }
+        if learned.copies > 0 { parts.append(L.t("复制 \(learned.copies)", "copied \(learned.copies)")) }
+        if learned.mutes > 0 { parts.append(L.t("静音 \(learned.mutes)", "muted \(learned.mutes)")) }
+        if learned.pairs > 0 { parts.append(L.t("拖拽 \(learned.pairs) 次", "\(learned.pairs) drags")) }
+        let top = learned.weights
+            .filter { $0.key.hasPrefix("lane:") && abs($0.value) > 0.05 }
+            .sorted { abs($0.value) > abs($1.value) }
+            .prefix(3)
+            .map { "\($0.key.replacingOccurrences(of: "lane:", with: "")) \($0.value > 0 ? "+" : "")\(String(format: "%.2f", $0.value))" }
+        let head = parts.isEmpty ? L.t("还没学到什么", "nothing learned yet") : parts.joined(separator: " · ")
+        return top.isEmpty ? head : head + "  |  " + top.joined(separator: " · ")
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -56,6 +73,16 @@ struct PreferencesView: View {
                     .onChange(of: text) { _ in dirty = true }
             }
             .background(Color(nsColor: .textBackgroundColor).opacity(0.35))
+
+            Text(learnedLine)
+                .font(.system(size: 10.5))
+                .foregroundStyle(.tertiary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.top, 6)
+                .onAppear { learned = Preferences.load() }
 
             Divider().overlay(T.hairline)
 

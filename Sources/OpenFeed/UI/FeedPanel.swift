@@ -195,6 +195,11 @@ struct FeedPanel: View {
                                 store.markVisited(item)
                                 onOpen(item)
                             },
+                            onCopy: {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(item.copyText, forType: .string)
+                                store.recordCopy(item)
+                            },
                             onMute: { store.mute(item) },
                             onHover: { inside in
                                 if inside {

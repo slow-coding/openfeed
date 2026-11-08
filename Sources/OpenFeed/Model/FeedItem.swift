@@ -139,12 +139,16 @@ struct FeedSnapshot: Codable {
     /// 上次清缓存的时间与清掉多少
     var lastCacheSweep: Date?
     var lastCacheSweepCount: Int = 0
+    /// 今天手动刷新过几次。靠它往后翻页：第一刷拿第 2 页，第二刷拿第 3 页。
+    var scanRound: Int = 0
 
     init(generatedAt: Date, items: [FeedItem], lastSuccessAt: Date?, report: [String] = [],
-         order: [String: [String]] = [:], lastCacheSweep: Date? = nil, lastCacheSweepCount: Int = 0) {
+         order: [String: [String]] = [:], lastCacheSweep: Date? = nil, lastCacheSweepCount: Int = 0,
+         scanRound: Int = 0) {
         self.generatedAt = generatedAt; self.items = items; self.lastSuccessAt = lastSuccessAt
         self.report = report; self.order = order
         self.lastCacheSweep = lastCacheSweep; self.lastCacheSweepCount = lastCacheSweepCount
+        self.scanRound = scanRound
     }
 
     init(from decoder: Decoder) throws {
@@ -156,6 +160,7 @@ struct FeedSnapshot: Codable {
         order = try box.decodeIfPresent([String: [String]].self, forKey: .order) ?? [:]
         lastCacheSweep = try box.decodeIfPresent(Date.self, forKey: .lastCacheSweep)
         lastCacheSweepCount = try box.decodeIfPresent(Int.self, forKey: .lastCacheSweepCount) ?? 0
+        scanRound = try box.decodeIfPresent(Int.self, forKey: .scanRound) ?? 0
     }
 }
 

@@ -102,6 +102,10 @@ struct FeedConfig: Codable {
     ]
 
     static var directory: URL {
+        // 探针与自检用：拿 OPENFEED_HOME 指到临时目录，别动他真正在看的那份。
+        if let override = ProcessInfo.processInfo.environment["OPENFEED_HOME"], !override.isEmpty {
+            return URL(fileURLWithPath: (override as NSString).expandingTildeInPath, isDirectory: true)
+        }
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         return base.appendingPathComponent("OpenFeed", isDirectory: true)
     }
