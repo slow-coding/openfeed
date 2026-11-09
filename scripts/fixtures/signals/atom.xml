@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 门用的夹具：Atom 这一边。改条目要同时改 scripts/check-fast.sh 里的期望值。 -->
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Fixture Atom</title>
+
+  <!-- 留下：命中关键词，窗口内 -->
+  <entry>
+    <title>A tiny transformer, annotated</title>
+    <link rel="alternate" href="https://example.test/posts/tiny-transformer"/>
+    <published>2026-11-09T09:00:00Z</published>
+    <summary>A walk through the code of a 60-line transformer, with the shapes at every step.</summary>
+  </entry>
+
+  <!-- 丢掉：政治屏蔽词 -->
+  <entry>
+    <title>Election night and what the president said</title>
+    <link href="https://example.test/posts/politics"/>
+    <updated>2026-11-09T09:00:00Z</updated>
+    <summary>Political coverage of the campaign.</summary>
+  </entry>
+
+  <!-- 丢掉：没有一个关键词 -->
+  <entry>
+    <title>Sourdough starter tips</title>
+    <link href="https://example.test/posts/bread"/>
+    <updated>2026-11-09T09:00:00Z</updated>
+    <summary>Flour, water, time.</summary>
+  </entry>
+</feed>

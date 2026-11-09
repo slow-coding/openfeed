@@ -1,0 +1,5 @@
+{
+  "gate": "bash scripts/check-fast.sh",
+  "gateTimeout": 300,
+  "note": "收尾前跑这一条：swift build -c release + 外网源那一路的机器判据（本地 file:// 夹具解析、屏蔽词/关键词闸、按 URL 去重、帖子窗口不被 GitHub 刷新连坐）。它不碰真实数据、不需要外网。真外网源通不通、菜单手感、面板观感，gate 管不到，写进未验证清单。"
+}

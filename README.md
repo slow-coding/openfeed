@@ -72,7 +72,7 @@ The whole feed is defined by one JSON file, `~/Library/Application Support/OpenF
 
 GitHub answers "what exists". A lot of the useful thinking in this field never becomes a repository: it is a post by someone who builds models, or an engineering blog that ships once a week. Those live in `signals`, and they are deliberately **not** on the 09:00 schedule — they usually sit outside the network you have, so a timer would just burn twelve seconds of timeout every morning.
 
-Pull them when you can reach the outside world: the sparkles button in the **Posts** chip, menu **External sources · pull once** (⌘E), or `OpenFeed --probe --signals`. Nothing else touches it.
+Pull them when you can reach the outside world: menu **External sources · pull once** (⌘E), the **Pull** button that sits in the panel header on the **Posts** chip, or `OpenFeed --probe --signals`. Nothing else touches it.
 
 ```json
 "signals": {

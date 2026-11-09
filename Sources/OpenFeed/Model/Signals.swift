@@ -97,8 +97,9 @@ enum Signals {
         for raw in config.feeds {
             let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty, let url = URL(string: trimmed),
-                  url.scheme?.hasPrefix("http") == true else { continue }
-            let name = url.host?.replacingOccurrences(of: "www.", with: "") ?? trimmed
+                  let scheme = url.scheme?.lowercased(),
+                  scheme == "http" || scheme == "https" || scheme == "file" else { continue }
+            let name = url.host?.replacingOccurrences(of: "www.", with: "") ?? url.lastPathComponent
             out.append(SignalSource(kind: .feed, name: name, url: url))
         }
         let relay = config.xRelay.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -164,10 +165,7 @@ enum Signals {
         request.timeoutInterval = 12
         do {
             let (data, response) = try await session.data(for: request)
-            guard let http = response as? HTTPURLResponse else {
-                return (source, [], "✗ \(L.t("回的不是 HTTP", "not an HTTP response"))")
-            }
-            guard http.statusCode == 200 else {
+            if let http = response as? HTTPURLResponse, http.statusCode != 200 {
                 return (source, [], "✗ HTTP \(http.statusCode)")
             }
             guard data.count < 8_000_000 else {

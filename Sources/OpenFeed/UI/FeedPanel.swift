@@ -109,6 +109,9 @@ struct FeedPanel: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 8)
+            // 外部那一栅的「抽一次」放头里，不占 chip 那一行的宽度：
+            // 六个 chip 在英文下已经搭满 428。
+            if filter == .posts { pullButton }
             Button(action: onRefresh) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
@@ -198,13 +201,11 @@ struct FeedPanel: View {
     // MARK: - 筛选
 
     private var filterBar: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 4) {
             ForEach(FeedFilter.allCases) { option in
                 chip(option)
             }
             Spacer(minLength: 0)
-            // 「抽一次」只在外部那一栏出现：它跟上面那颗刷新不是同一个事。
-            if filter == .posts { pullButton }
         }
         .padding(.horizontal, T.pad)
         .padding(.bottom, 11)
@@ -222,6 +223,8 @@ struct FeedPanel: View {
                         .font(.system(size: 10.5, weight: .medium))
                     Text(L.t("抽一次", "Pull"))
                         .font(.system(size: 11, weight: .medium))
+                        .lineLimit(1)
+                        .fixedSize()
                 }
                 .foregroundStyle(store.signalPhase.isRunning ? AnyShapeStyle(.tertiary) : AnyShapeStyle(T.accent))
                 .opacity(store.signalPhase.isRunning ? 0 : 1)
@@ -244,18 +247,24 @@ struct FeedPanel: View {
     private func chip(_ option: FeedFilter) -> some View {
         let selected = filter == option
         let count = count(for: option)
+        // 99 以上写成 99+：宽度有个上限，不会到某一天把一行 chip 挤成两行。
+        let countText = count > 99 ? "99+" : "\(count)"
         return Button {
             filter = option
         } label: {
             HStack(spacing: 4) {
                 Text(option.label)
-                Text("\(count)")
+                    .lineLimit(1)
+                    .fixedSize()
+                Text(countText)
                     .monospacedDigit()
+                    .lineLimit(1)
+                    .fixedSize()
                     .foregroundStyle(selected ? T.accent.opacity(0.75) : Color.secondary.opacity(0.7))
             }
-            .font(.system(size: 11, weight: selected ? .semibold : .regular))
+            .font(.system(size: 10.5, weight: selected ? .semibold : .regular))
             .foregroundStyle(selected ? T.accent : Color.secondary)
-            .padding(.horizontal, 9)
+            .padding(.horizontal, 7)
             .padding(.vertical, 3.5)
             .background(
                 Capsule(style: .continuous)
