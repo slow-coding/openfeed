@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 
 enum FeedFilter: String, CaseIterable, Identifiable {
-    case all, repo, release, story, saved
+    case all, repo, release, story, posts, saved
 
     var id: String { rawValue }
 
@@ -12,6 +12,7 @@ enum FeedFilter: String, CaseIterable, Identifiable {
         case .repo: return L.t("仓库", "Repos")
         case .release: return L.t("版本", "Releases")
         case .story: return L.t("讨论", "Discussions")
+        case .posts: return L.t("外部", "Posts")
         case .saved: return L.t("收藏", "Saved")
         }
     }
@@ -22,6 +23,7 @@ enum FeedFilter: String, CaseIterable, Identifiable {
         case .repo: return .repo
         case .release: return .release
         case .story: return .story
+        case .posts: return .post
         }
     }
 }
@@ -31,6 +33,8 @@ struct FeedPanel: View {
     let onOpen: (FeedItem) -> Void
     let onRefresh: () -> Void
     let onMenu: (NSView?) -> Void
+    /// 手抽一次外网源。跟 GitHub 那个刷新分开：那一路上午自己跑，这一路只有手点才动。
+    var onPullSignals: () -> Void = {}
 
     @State private var filter: FeedFilter
     @State private var dropTarget: String?
@@ -42,12 +46,14 @@ struct FeedPanel: View {
          onOpen: @escaping (FeedItem) -> Void,
          onRefresh: @escaping () -> Void,
          onMenu: @escaping (NSView?) -> Void,
+         onPullSignals: @escaping () -> Void = {},
          forceHoverID: String? = nil,
          initialFilter: FeedFilter? = nil) {
         self.store = store
         self.onOpen = onOpen
         self.onRefresh = onRefresh
         self.onMenu = onMenu
+        self.onPullSignals = onPullSignals
         self.forceHoverID = forceHoverID
         // 选过的栏记在盘上：popover 关掉再开不该又跳回「全部」，
         // 也不能靠 @State 能不能活下来这种没人保证的事。
@@ -68,12 +74,20 @@ struct FeedPanel: View {
         shownSections.reduce(0) { $0 + $1.items.count }
     }
 
+    /// 这一栏里最老的能留几天：外网帖子留得比 GitHub 那两天久。
+    private var windowDays: Int {
+        if filter == .posts { return store.config.signals.keepDays }
+        return store.items.contains { $0.kind == .post } ? store.config.signals.keepDays : Merge.keepDays
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             header
             filterBar
             Rectangle().fill(T.hairline).frame(height: 0.5)
             if filter != .saved, store.items.isEmpty {
+                emptyState
+            } else if filter == .posts, count(for: .posts) == 0 {
                 emptyState
             } else {
                 feed
@@ -135,6 +149,7 @@ struct FeedPanel: View {
     }
 
     private var statusLine: String {
+        if filter == .posts { return signalLine }
         if case .running(let text) = store.phase { return text }
         if case .failed(let text) = store.phase {
             return store.snapshot.items.isEmpty ? text : L.t("上次没拉全：\(text)", "Partial fetch: \(text)")
@@ -154,20 +169,76 @@ struct FeedPanel: View {
         return "\(leading)\(fresh) · " + L.t("每天 09:00 自动", "auto at 09:00 daily")
     }
 
+    /// 外网那一路的状态：抽过就说抽到几条、哪几个源没通；没抽过就说没抽过。
+    private var signalLine: String {
+        if case .running(let text) = store.signalPhase { return text }
+        if case .failed(let text) = store.signalPhase { return text }
+        guard let last = store.snapshot.lastSignalAt else {
+            return L.t("还没抽过", "never pulled")
+        }
+        let stamp: String
+        if Calendar.current.isDateInToday(last) {
+            let clock = DateFormatter()
+            clock.dateFormat = "HH:mm"
+            stamp = clock.string(from: last)
+        } else {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: L.isEN ? "en_US_POSIX" : "zh_Hans_CN")
+            formatter.dateFormat = L.isEN ? "MMM d HH:mm" : "M月d日 HH:mm"
+            stamp = formatter.string(from: last)
+        }
+        let found = store.snapshot.signalFound
+        let added = store.snapshot.signalAdded
+        let failed = store.snapshot.signalReport.filter { $0.contains("✗") }.count
+        var line = L.t("\(stamp) 抽到 \(found) 条 · 新增 \(added)", "\(stamp) pulled \(found) · \(added) new")
+        if failed > 0 { line += L.t(" · \(failed) 个源没通", " · \(failed) down") }
+        return line
+    }
+
     // MARK: - 筛选
 
     private var filterBar: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 5) {
             ForEach(FeedFilter.allCases) { option in
                 chip(option)
             }
             Spacer(minLength: 0)
+            // 「抽一次」只在外部那一栏出现：它跟上面那颗刷新不是同一个事。
+            if filter == .posts { pullButton }
         }
         .padding(.horizontal, T.pad)
         .padding(.bottom, 11)
         .onChange(of: filter) { next in
             UserDefaults.standard.set(next.rawValue, forKey: "feedFilter")
         }
+    }
+
+    /// 抽卡那颗键：与刷新分开，这样外网没通的时候，GitHub 那边照旧不抖。
+    private var pullButton: some View {
+        Button(action: onPullSignals) {
+            ZStack {
+                HStack(spacing: 4) {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 10.5, weight: .medium))
+                    Text(L.t("抽一次", "Pull"))
+                        .font(.system(size: 11, weight: .medium))
+                }
+                .foregroundStyle(store.signalPhase.isRunning ? AnyShapeStyle(.tertiary) : AnyShapeStyle(T.accent))
+                .opacity(store.signalPhase.isRunning ? 0 : 1)
+                ProgressView()
+                    .controlSize(.small)
+                    .scaleEffect(0.55)
+                    .opacity(store.signalPhase.isRunning ? 1 : 0)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3.5)
+            .background(Capsule(style: .continuous).fill(T.tile.opacity(0.7)))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(store.signalPhase.isRunning)
+        .help(L.t("手抽一次外网的 X / 博客（需要能通外网）",
+                  "Pull X / blogs once (needs outside access)"))
     }
 
     private func chip(_ option: FeedFilter) -> some View {
@@ -199,7 +270,7 @@ struct FeedPanel: View {
         switch option {
         case .all: return store.items.count
         case .saved: return store.bookmarks.count
-        case .repo, .release, .story:
+        case .repo, .release, .story, .posts:
             guard let kind = option.kind else { return 0 }
             return store.items.filter { $0.kind == kind }.count
         }
@@ -265,7 +336,8 @@ struct FeedPanel: View {
                 if !shownSections.isEmpty {
                     Text(filter == .saved
                          ? L.t("共 \(totalShown) 条收藏", "\(totalShown) saved")
-                         : L.t("最近 2 天 · 共 \(totalShown) 条", "last 2 days · \(totalShown) items"))
+                         : L.t("最近 \(windowDays) 天 · 共 \(totalShown) 条",
+                               "last \(windowDays) days · \(totalShown) items"))
                         .font(.system(size: T.metaSize))
                         .foregroundStyle(.quaternary)
                         .frame(maxWidth: .infinity, alignment: .center)
@@ -276,16 +348,21 @@ struct FeedPanel: View {
     }
 
     private var emptyState: some View {
-        VStack(spacing: 10) {
+        let isPosts = filter == .posts
+        let running = isPosts ? store.signalPhase.isRunning : store.phase.isRunning
+        return VStack(spacing: 10) {
             Spacer()
-            Image(systemName: "dot.radiowaves.left.and.right")
+            Image(systemName: isPosts ? "newspaper" : "dot.radiowaves.left.and.right")
                 .font(.system(size: 26, weight: .light))
                 .foregroundStyle(.quaternary)
-            Text(store.phase.isRunning ? L.t("正在拉第一批", "Fetching for the first time") : L.t("还没拉过", "not fetched yet"))
+            Text(isPosts
+                 ? (running ? L.t("正在抽", "Pulling") : L.t("还没抽过", "not pulled yet"))
+                 : (store.phase.isRunning ? L.t("正在拉第一批", "Fetching for the first time")
+                                          : L.t("还没拉过", "not fetched yet")))
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(.secondary)
-            Button(action: onRefresh) {
-                Text(L.t("现在拉取", "Fetch now"))
+            Button(action: isPosts ? onPullSignals : onRefresh) {
+                Text(isPosts ? L.t("抽一次", "Pull once") : L.t("现在拉取", "Fetch now"))
                     .font(.system(size: 11.5, weight: .medium))
                     .padding(.horizontal, 12)
                     .padding(.vertical, 5)
@@ -293,7 +370,7 @@ struct FeedPanel: View {
                     .foregroundStyle(T.accent)
             }
             .buttonStyle(.plain)
-            .disabled(store.phase.isRunning)
+            .disabled(running)
             Spacer()
         }
         .frame(maxWidth: .infinity)

@@ -32,6 +32,7 @@ enum L {
         switch name {
         case "关注项目": return t("关注项目", "Releases")
         case "讨论": return t("讨论", "Discussions")
+        case "外部": return t("外部", "External")
         default: return name
         }
     }

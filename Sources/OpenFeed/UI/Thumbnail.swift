@@ -135,6 +135,7 @@ struct RowIcon: View {
         case .repo: return "chevron.left.forwardslash.chevron.right"
         case .release: return "tag.fill"
         case .story: return "text.bubble.fill"
+        case .post: return "newspaper.fill"
         }
     }
 }

@@ -47,6 +47,8 @@ struct FeedConfig: Codable {
     /// 选填：任何兼容 OpenAI 的 /chat/completions 端点。空着就不调模型，一勺话退回仓库原文简介。
     var llmBaseURL: String = ""
     var llmModel: String = ""
+    /// 外网那一路（X / 博客）的源。它不跟着每天那一次自动跑，只有手点才抽一次。
+    var signals: SignalConfig = SignalConfig()
 
     /// 开箱就带两条探索线：你没写进 preferences.md 的那类，压一档混在流里。
     static let defaultExploreLanes = ["Local-first", "Visualization"]
@@ -67,6 +69,7 @@ struct FeedConfig: Codable {
         uiLang = try box.decodeIfPresent(String.self, forKey: .uiLang) ?? ""
         llmBaseURL = try box.decodeIfPresent(String.self, forKey: .llmBaseURL) ?? ""
         llmModel = try box.decodeIfPresent(String.self, forKey: .llmModel) ?? ""
+        signals = try box.decodeIfPresent(SignalConfig.self, forKey: .signals) ?? SignalConfig()
     }
 
     /// 开箱的几条线，随便改：改成你每天真在找的东西，面板才像你说的那样。

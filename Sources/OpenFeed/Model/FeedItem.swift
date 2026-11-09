@@ -9,12 +9,15 @@ enum FeedKind: String, Codable, CaseIterable {
     case repo
     case release
     case story
+    /// 外网的帖子：X、博客、个人站。跟 GitHub 那一路分开抽，也只留在这边。
+    case post
 
     var label: String {
         switch self {
         case .repo: return L.t("仓库", "repos")
         case .release: return L.t("版本", "releases")
         case .story: return L.t("讨论", "discussions")
+        case .post: return L.t("外部", "posts")
         }
     }
 }
@@ -70,6 +73,9 @@ struct FeedItem: Codable, Identifiable, Hashable {
             return "\(subtitle) — \(headline)\n\(url.absoluteString)"
         case .story:
             return "\(title)\n\(url.absoluteString)"
+        case .post:
+            return line.isEmpty ? "\(title)\n\(url.absoluteString)"
+                                : "\(title) — \(line)\n\(url.absoluteString)"
         }
     }
 
@@ -78,7 +84,7 @@ struct FeedItem: Codable, Identifiable, Hashable {
         switch kind {
         case .repo: return subtitle + "/" + title
         case .release: return subtitle
-        case .story: return nil
+        case .story, .post: return nil
         }
     }
 
@@ -141,14 +147,23 @@ struct FeedSnapshot: Codable {
     var lastCacheSweepCount: Int = 0
     /// 今天手动刷新过几次。靠它往后翻页：第一刷拿第 2 页，第二刷拿第 3 页。
     var scanRound: Int = 0
+    /// 上次手抽外网源的时间，与那一次抽到 / 净新增几条
+    var lastSignalAt: Date?
+    var signalFound: Int = 0
+    var signalAdded: Int = 0
+    /// 每个源几条、哪个挂了
+    var signalReport: [String] = []
 
     init(generatedAt: Date, items: [FeedItem], lastSuccessAt: Date?, report: [String] = [],
          order: [String: [String]] = [:], lastCacheSweep: Date? = nil, lastCacheSweepCount: Int = 0,
-         scanRound: Int = 0) {
+         scanRound: Int = 0, lastSignalAt: Date? = nil, signalFound: Int = 0,
+         signalAdded: Int = 0, signalReport: [String] = []) {
         self.generatedAt = generatedAt; self.items = items; self.lastSuccessAt = lastSuccessAt
         self.report = report; self.order = order
         self.lastCacheSweep = lastCacheSweep; self.lastCacheSweepCount = lastCacheSweepCount
         self.scanRound = scanRound
+        self.lastSignalAt = lastSignalAt; self.signalFound = signalFound
+        self.signalAdded = signalAdded; self.signalReport = signalReport
     }
 
     init(from decoder: Decoder) throws {
@@ -161,6 +176,10 @@ struct FeedSnapshot: Codable {
         lastCacheSweep = try box.decodeIfPresent(Date.self, forKey: .lastCacheSweep)
         lastCacheSweepCount = try box.decodeIfPresent(Int.self, forKey: .lastCacheSweepCount) ?? 0
         scanRound = try box.decodeIfPresent(Int.self, forKey: .scanRound) ?? 0
+        lastSignalAt = try box.decodeIfPresent(Date.self, forKey: .lastSignalAt)
+        signalFound = try box.decodeIfPresent(Int.self, forKey: .signalFound) ?? 0
+        signalAdded = try box.decodeIfPresent(Int.self, forKey: .signalAdded) ?? 0
+        signalReport = try box.decodeIfPresent([String].self, forKey: .signalReport) ?? []
     }
 }
 

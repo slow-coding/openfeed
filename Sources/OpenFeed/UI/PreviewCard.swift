@@ -56,7 +56,7 @@ private struct CardBody: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            hero
+            if showsHero { hero }
             VStack(alignment: .leading, spacing: 9) {
                 header
                 if let coreLine {
@@ -103,6 +103,11 @@ private struct CardBody: View {
             }
             if let data = await picture { image = NSImage(data: data) }
         }
+    }
+
+    /// 帖子与讨论没有图可放：不当一块空底色充场面，直接从标题开。
+    private var showsHero: Bool {
+        item.kind == .repo || item.kind == .release
     }
 
     private var hero: some View {
@@ -214,16 +219,19 @@ private struct CardBody: View {
 
     private var footer: some View {
         HStack(spacing: 6) {
-            Text(L.t("价值 \(Int(item.value.rounded()))", "value \(Int(item.value.rounded()))"))
-                .font(.system(size: 10.5, weight: .medium))
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
-            if !item.reasons.isEmpty {
-                Text("·").foregroundStyle(.quaternary)
-                Text(item.reasons.joined(separator: " · "))
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1)
+            // 帖子的价值分全是同一个数（没有星、没有涨），写上去只是噪声。
+            if item.kind != .post {
+                Text(L.t("价值 \(Int(item.value.rounded()))", "value \(Int(item.value.rounded()))"))
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                if !item.reasons.isEmpty {
+                    Text("·").foregroundStyle(.quaternary)
+                    Text(item.reasons.joined(separator: " · "))
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                }
             }
             Spacer(minLength: 8)
             saveButton

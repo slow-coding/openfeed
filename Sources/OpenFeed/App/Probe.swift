@@ -41,6 +41,28 @@ enum Probe {
             report["report"] = store.snapshot.report
         }
 
+        // 外网那一路：手抽一次。验的是真起一张 URLSession 去撞源，不是看代码推。
+        if arguments.contains("--signals") {
+            let started = Date()
+            await store.pullSignals()
+            report["signalsSeconds"] = Int(Date().timeIntervalSince(started).rounded())
+            report["signalPhase"] = describe(store.signalPhase)
+            report["signalReport"] = store.snapshot.signalReport
+            report["signalFound"] = store.snapshot.signalFound
+            report["signalAdded"] = store.snapshot.signalAdded
+            report["signalAt"] = store.snapshot.lastSignalAt.map(ISO8601DateFormatter().string) ?? "never"
+            report["posts"] = store.items.filter { $0.kind == .post }.count
+            report["postTop"] = store.items.filter { $0.kind == .post }.prefix(6).map { item -> [String: Any] in
+                ["site": item.subtitle,
+                 "title": item.title,
+                 "age": item.createdAt.agoText,
+                 "value": Int(item.value.rounded()),
+                 "summary": String(item.summary.prefix(70)),
+                 "url": item.url.absoluteString]
+            }
+            report["postOrderToday"] = Array(store.snapshot.order[ImageStore.dayKey(Date())]?.prefix(6) ?? [])
+        }
+
         let today = store.items.filter { $0.isNewToday }
         var byKind: [String: Int] = [:]
         for item in store.items { byKind[item.kind.rawValue, default: 0] += 1 }
@@ -305,6 +327,29 @@ enum Probe {
             }
         }
 
+        if arguments.contains("--keep-check") {
+            // GitHub 那一轮跑完，帖子不能被两天的窗口连坐刷掉。
+            let now = Date()
+            func make(_ id: String, _ kind: FeedKind, days: Double) -> FeedItem {
+                FeedItem(id: id, kind: kind, title: id, subtitle: "probe", summary: "",
+                         url: URL(string: "https://example.test/\(id)")!, imageURL: nil, avatarURL: nil,
+                         stars: nil, language: nil, starsDelta: nil,
+                         createdAt: now.addingTimeInterval(days * 86_400),
+                         foundAt: now.addingTimeInterval(days * 86_400), lane: "外部")
+            }
+            let existing = [
+                make("post:https://example.test/recent", .post, days: -0.5),
+                make("post:https://example.test/ten-days", .post, days: -10),
+                make("post:https://example.test/a-month", .post, days: -30),
+                make("repo:probe/old-repo", .repo, days: -5)
+            ]
+            let kept = Merge.run(repos: [], releases: [], stories: [], existing: existing,
+                                 seen: SeenIndex(), prefs: Preferences(), order: [:],
+                                 exploreLanes: [], now: now, postKeepDays: 21)
+            report["keepCheck"] = kept.items.map { $0.id }.sorted()
+            report["keepCheckExpected"] = ["post:https://example.test/recent", "post:https://example.test/ten-days"]
+        }
+
         if let index = arguments.firstIndex(of: "--tip"), index + 1 < arguments.count {
             // 悬停提示那张胶囊离屏画一张：字号、留白、字有没有被切，看这个。
             let pill = PillView()
@@ -325,8 +370,7 @@ enum Probe {
             try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             for (name, appearance) in [("panel-dark", NSAppearance(named: .darkAqua)),
                                        ("panel-light", NSAppearance(named: .aqua))] {
-                let filters: [(String, FeedFilter)] = arguments.contains("--filter-saved")
-                    ? [("saved", .saved)] : [("", .all)]
+                let filters: [(String, FeedFilter)] = shotFilters()
                 for (suffix, filter) in filters {
                     let file = suffix.isEmpty ? name : "\(name)-\(suffix)"
                     if let data = await render(store: store, appearance: appearance, filter: filter) {
@@ -338,12 +382,14 @@ enum Probe {
         }
 
         if let index = arguments.firstIndex(of: "--preview"), index + 1 < arguments.count,
-           let item = store.sections().first?.items.first {
+           let item = arguments.contains("--preview-posts")
+               ? store.items.first(where: { $0.kind == .post })
+               : store.sections().first?.items.first {
             let directory = URL(fileURLWithPath: arguments[index + 1])
             try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             _ = await KeyImage.display(item)
-            for (name, appearance) in [("preview-dark", NSAppearance(named: .darkAqua)),
-                                       ("preview-light", NSAppearance(named: .aqua))] {
+            for (name, appearance) in [(item.kind == .post ? "post-dark" : "preview-dark", NSAppearance(named: .darkAqua)),
+                                       (item.kind == .post ? "post-light" : "preview-light", NSAppearance(named: .aqua))] {
                 if let data = await renderPreview(item: item, appearance: appearance,
                                                  saved: BookmarksFile.load().contains { $0.id == item.id }) {
                     try? data.write(to: directory.appendingPathComponent("\(name).png"))
@@ -358,6 +404,16 @@ enum Probe {
         }
         NSApp.terminate(nil)
         exit(0)
+    }
+
+    /// 截图看哪一栏：`--filter posts` / `--filter saved`；老参数 `--filter-saved` 照旧认。
+    private static func shotFilters() -> [(String, FeedFilter)] {
+        let arguments = CommandLine.arguments
+        if let index = arguments.firstIndex(of: "--filter"), index + 1 < arguments.count,
+           let filter = FeedFilter(rawValue: arguments[index + 1]) {
+            return [(arguments[index + 1], filter)]
+        }
+        return arguments.contains("--filter-saved") ? [("saved", .saved)] : [("", .all)]
     }
 
     private static func describe(_ phase: FeedStore.Phase) -> String {

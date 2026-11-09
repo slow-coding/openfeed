@@ -29,10 +29,13 @@ struct SeenIndex: Codable {
 enum Merge {
     /// 只留今天和昨天：默认只看当天，最多回退一天。
     static let keepDays = 2
+    /// 外网帖子另算：抽一次不容易，留得比 GitHub 那两天久。
+    static let postKeepDays = 21
 
     static func run(repos: [RepoHit], releases: [ReleaseHit], stories: [StoryHit],
                     existing: [FeedItem], seen: SeenIndex, prefs: Preferences,
-                    order: [String: [String]], exploreLanes: Set<String>, now: Date)
+                    order: [String: [String]], exploreLanes: Set<String>, now: Date,
+                    postKeepDays: Int = Merge.postKeepDays)
         -> (items: [FeedItem], seen: SeenIndex, added: Int, order: [String: [String]]) {
         var index = seen
         let muted = seen.mutedSet
@@ -185,7 +188,10 @@ enum Merge {
         }
 
         let cutoff = now.addingTimeInterval(-Double(keepDays) * 86_400)
-        var items = byID.values.filter { $0.foundAt >= cutoff }
+        let postCutoff = now.addingTimeInterval(-Double(postKeepDays) * 86_400)
+        var items = byID.values.filter { item in
+            item.kind == .post ? item.foundAt >= postCutoff : item.foundAt >= cutoff
+        }
 
         // 今天的一律不裁：新扫到的是往顶上叠、把旧的往下挤，不是把已经见过的刷掉。
         // 只有 days 窗口（keepDays）和总量安全线上限会减，见下。
@@ -222,11 +228,68 @@ enum Merge {
         var nextOrder = order
         nextOrder[todayKey] = newToday + keptToday
         // 过期的日子不再占地方
-        for key in nextOrder.keys where key < ImageStore.dayKey(cutoff) {
+        for key in nextOrder.keys where key < ImageStore.dayKey(postCutoff) {
             nextOrder.removeValue(forKey: key)
         }
 
         return (items, index, added, nextOrder)
+    }
+
+    /// 外网帖子那一路：只增不去，见过的 URL 不再重排。
+    /// 它跟 GitHub 的合并互不影响——那边每天跑，这边手抽一次。
+    static func signals(hits: [SignalHit], existing: [FeedItem], prefs: Preferences,
+                        now: Date, keepDays: Int = Merge.postKeepDays)
+        -> (items: [FeedItem], added: Int, newIDs: [String]) {
+        var byID = Dictionary(uniqueKeysWithValues: existing.map { ($0.id, $0) })
+        var newIDs: [String] = []
+
+        for hit in hits {
+            let key = "post:\(hit.url.absoluteString)"
+            // 见过的就这样过去：帖子的时间是发的那个时间，不该因为又抽一遍而变得「新」。
+            if byID[key] != nil { continue }
+            var item = FeedItem(
+                id: key,
+                kind: .post,
+                title: hit.title,
+                subtitle: hit.site,
+                summary: hit.summary,
+                url: hit.url,
+                imageURL: nil,
+                avatarURL: nil,
+                stars: nil,
+                language: nil,
+                starsDelta: nil,
+                createdAt: hit.publishedAt,
+                foundAt: now,
+                lane: "外部"
+            )
+            let scored = ValueModel.score(item, prefs: prefs, now: now)
+            item.value = scored.value
+            item.reasons = scored.reasons
+            byID[key] = item
+            newIDs.append(key)
+        }
+
+        let postCutoff = now.addingTimeInterval(-Double(keepDays) * 86_400)
+        let feedCutoff = now.addingTimeInterval(-Double(Merge.keepDays) * 86_400)
+        var items = byID.values.filter { item in
+            item.kind == .post ? item.foundAt >= postCutoff : item.foundAt >= feedCutoff
+        }
+
+        // 偏好变了，新抽的那几条得按当前权重重排一遍（老的帖子沿用当时的分，不跟着跳）。
+        for index in items.indices where newIDs.contains(items[index].id) {
+            let scored = ValueModel.score(items[index], prefs: prefs, now: now)
+            items[index].value = scored.value
+            items[index].reasons = scored.reasons
+        }
+        items.sort { lhs, rhs in
+            if Calendar.current.isDate(lhs.foundAt, inSameDayAs: rhs.foundAt) {
+                return lhs.value > rhs.value
+            }
+            return lhs.foundAt > rhs.foundAt
+        }
+        if items.count > 400 { items = Array(items.prefix(400)) }
+        return (items, newIDs.count, newIDs)
     }
 
     static func isList(_ fullName: String, description: String) -> Bool {

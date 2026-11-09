@@ -54,6 +54,9 @@ enum CoreValue {
                                  : "项目：\(item.subtitle)\n这次改了什么：\(item.title)\n更新说明：\(item.summary)")
         case .story:
             return nil
+        case .post:
+            // 帖子的一句话就在 feed 里，不再请模型；外网那一遭也不再走一趟。
+            return nil
         }
         guard let text, !text.isEmpty, !text.contains("看不清"), !text.lowercased().contains("unclear") else { return nil }
         let cleaned = clean(text)

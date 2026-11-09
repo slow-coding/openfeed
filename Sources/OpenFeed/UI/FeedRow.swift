@@ -220,6 +220,9 @@ struct FeedRow: View {
             Text(item.createdAt.agoText)
                 .font(.system(size: T.metaSize))
                 .foregroundStyle(.tertiary)
+        case .post:
+            // 时间、站点在下面那行小字里已经有了，右上角不再重复一遍。
+            EmptyView()
         }
     }
 
@@ -262,7 +265,7 @@ struct FeedRow: View {
                     .font(.system(size: T.metaSize - 1.5))
                     .foregroundStyle(T.accent)
             }
-            if item.visitedAt == nil, item.isNewToday {
+            if item.visitedAt == nil, item.isNewToday, item.kind != .post {
                 separator
                 Text(L.t("价值 \(Int(item.value.rounded()))", "value \(Int(item.value.rounded()))"))
                     .foregroundStyle(.quaternary)

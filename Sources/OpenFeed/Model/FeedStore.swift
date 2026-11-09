@@ -13,6 +13,9 @@ final class FeedStore: ObservableObject {
 
     @Published private(set) var snapshot: FeedSnapshot
     @Published private(set) var phase: Phase = .idle
+    /// 外网那一路的状态。与 `phase` 分开：两件事不共用一个转圈，
+    /// 手抽一次外网不该把「今天」那一页的头改成拉 GitHub。
+    @Published private(set) var signalPhase: Phase = .idle
     @Published private(set) var prefs: Preferences
     @Published private(set) var lastAdded: Int = 0
     /// 收藏的条目，新收的在上。来源是 bookmarks.json，不跟着 feed 那两天的窗口过期。
@@ -406,7 +409,8 @@ final class FeedStore: ObservableObject {
 
         let merged = Merge.run(repos: repos, releases: releases, stories: stories,
                                existing: snapshot.items, seen: seen, prefs: prefs,
-                               order: snapshot.order, exploreLanes: Set(config.exploreLanes), now: now)
+                               order: snapshot.order, exploreLanes: Set(config.exploreLanes), now: now,
+                               postKeepDays: config.signals.keepDays)
         seen = merged.seen
         seen.save()
         lastAdded = merged.added
@@ -421,7 +425,11 @@ final class FeedStore: ObservableObject {
             order: merged.order,
             lastCacheSweep: snapshot.lastCacheSweep,
             lastCacheSweepCount: snapshot.lastCacheSweepCount,
-            scanRound: manual ? snapshot.scanRound + 1 : snapshot.scanRound
+            scanRound: manual ? snapshot.scanRound + 1 : snapshot.scanRound,
+            lastSignalAt: snapshot.lastSignalAt,
+            signalFound: snapshot.signalFound,
+            signalAdded: snapshot.signalAdded,
+            signalReport: snapshot.signalReport
         )
 
         if succeeded {
@@ -468,6 +476,56 @@ final class FeedStore: ObservableObject {
             }
         }
         return all.sorted { $0.publishedAt > $1.publishedAt }
+    }
+
+    // MARK: - 外网那一路（手抽）
+
+    /// 手点才跑：X 与博客都在墙外，定时去撞只会每早白等一轮超时。
+    /// 抽一次就重读一遍 config，改完中转地址不用重启 app。
+    func pullSignals() async {
+        guard !signalPhase.isRunning else { return }
+        config = FeedConfig.load()
+        let signals = config.signals
+        guard signals.enabled else {
+            signalPhase = .failed(L.t("外部源在 config 里关着", "external sources are off in config"))
+            return
+        }
+        let sources = Signals.sources(signals)
+        guard !sources.isEmpty else {
+            signalPhase = .failed(L.t("没有配源：feeds 与 xRelay 都是空的",
+                                      "no sources: feeds and xRelay are both empty"))
+            return
+        }
+
+        signalPhase = .running(L.t("抽 \(sources.count) 个源", "pulling \(sources.count) sources"))
+        let now = Date()
+        let (hits, report) = await Signals.fetch(signals, now: now)
+
+        let merged = Merge.signals(hits: hits, existing: snapshot.items, prefs: prefs,
+                                   now: now, keepDays: signals.keepDays)
+        snapshot.items = merged.items
+        snapshot.lastSignalAt = now
+        snapshot.signalFound = hits.count
+        snapshot.signalAdded = merged.added
+        snapshot.signalReport = report
+
+        // 新抽到的顶在今天最上面：抽出来的东西该出现在你看它的地方。
+        let liveIDs = Set(merged.items.map { $0.id })
+        let todayKey = ImageStore.dayKey(now)
+        let kept = (snapshot.order[todayKey] ?? [])
+            .filter { liveIDs.contains($0) && !merged.newIDs.contains($0) }
+        snapshot.order[todayKey] = merged.newIDs + kept
+
+        // 有源挂了但拿到了东西，就不算失败：哪几个挂了写在状态行里。
+        let failed = report.filter { $0.contains("✗") }
+        if hits.isEmpty {
+            signalPhase = .failed(failed.isEmpty
+                ? L.t("这次没有命中", "nothing matched this time")
+                : L.t("都没通：\(failed.first ?? "")", "all sources down: \(failed.first ?? "")"))
+        } else {
+            signalPhase = .idle
+        }
+        save()
     }
 
     private func loadStories(fetcher: Fetcher, since: Date, page: Int? = nil) async -> [StoryHit] {

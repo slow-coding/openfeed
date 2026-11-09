@@ -166,6 +166,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             },
             onMenu: { [weak self] anchor in
                 self?.showMenu(anchor: anchor)
+            },
+            onPullSignals: { [weak self] in
+                Task { await self?.pullSignals() }
             }
         )
         popover.contentViewController = NSHostingController(rootView: root)
@@ -234,6 +237,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         refreshItem.target = self
         refreshItem.isEnabled = !store.phase.isRunning
         menu.addItem(refreshItem)
+
+        // 外网那一路：不自动跑，只有这一下。源清单摆在子菜单里，看得见改的是哪些。
+        let signalMenu = NSMenu()
+        let pullItem = NSMenuItem(title: L.t("现在抽一次", "Pull once now"),
+                                  action: #selector(menuPullSignals), keyEquivalent: "")
+        pullItem.target = self
+        pullItem.isEnabled = !store.signalPhase.isRunning
+        signalMenu.addItem(pullItem)
+        signalMenu.addItem(.separator())
+        let sources = Signals.sources(store.config.signals)
+        if sources.isEmpty {
+            let empty = NSMenuItem(title: L.t("没有配源", "no sources configured"), action: nil, keyEquivalent: "")
+            empty.isEnabled = false
+            signalMenu.addItem(empty)
+        }
+        for source in sources {
+            let item = NSMenuItem(title: source.name, action: nil, keyEquivalent: "")
+            item.isEnabled = false
+            signalMenu.addItem(item)
+        }
+        if let last = store.snapshot.lastSignalAt {
+            signalMenu.addItem(.separator())
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: L.isEN ? "en_US_POSIX" : "zh_Hans_CN")
+            formatter.dateFormat = L.isEN ? "MMM d HH:mm" : "M月d日 HH:mm"
+            let report = NSMenuItem(
+                title: L.t("\(formatter.string(from: last)) 抽到 \(store.snapshot.signalFound) 条",
+                          "\(formatter.string(from: last)) pulled \(store.snapshot.signalFound)"),
+                action: nil, keyEquivalent: "")
+            report.isEnabled = false
+            signalMenu.addItem(report)
+        }
+        let signalItem = NSMenuItem(title: L.t("外网源 · 抽一次", "External sources · pull once"), action: nil, keyEquivalent: "e")
+        signalItem.submenu = signalMenu
+        menu.addItem(signalItem)
 
         let readItem = NSMenuItem(title: L.t("全部标为已读", "Mark all as read"), action: #selector(menuMarkRead), keyEquivalent: "")
         readItem.target = self
@@ -326,6 +364,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { await refresh(manual: true) }
     }
 
+    @objc private func menuPullSignals() {
+        Task { await pullSignals() }
+    }
+
     @objc private func menuMarkRead() {
         store.markAllVisited()
         render()
@@ -402,6 +444,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         isRefreshing = true
         defer { isRefreshing = false }
         await store.refresh(manual: manual)
+        render()
+    }
+
+    private func pullSignals() async {
+        guard !isRefreshing else { return }
+        isRefreshing = true
+        defer { isRefreshing = false }
+        await store.pullSignals()
         render()
     }
 }

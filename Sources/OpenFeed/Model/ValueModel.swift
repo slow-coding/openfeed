@@ -148,13 +148,17 @@ enum ValueModel {
             f["points"] = log10(1 + Double(item.stars ?? 0)) / 2
             let hours = max(0, now.timeIntervalSince(item.createdAt) / 3_600)
             f["fresh"] = max(0, 48 - hours) / 48 * 0.4
+        case .post:
+            // 帖子不是仓库：没有星、没有涨。新鲜的占先，久了往下沉。
+            let hours = max(0, now.timeIntervalSince(item.createdAt) / 3_600)
+            f["fresh"] = max(0, 72 - hours) / 72 * 0.45
         }
         return f
     }
 
     /// 每个特征的基础权重；学习到的偏好叠加在基础权重上（wlane 的基线是 0）。
     private static let base: [String: Double] = [
-        "kind:repo": 4, "kind:release": 12, "kind:story": 6,
+        "kind:repo": 4, "kind:release": 12, "kind:story": 6, "kind:post": 10,
         "stars": 6, "delta": 9, "fresh": 26, "points": 16,
         "lane:": 0, "explore": 0
     ]
@@ -169,7 +173,11 @@ enum ValueModel {
             let learned = prefs.weight(key)
             let contribution = amount * (baseWeight + learned * 14)
             total += contribution
-            if contribution > 0.3 { parts.append((contribution, reason(key, item: item, amount: amount))) }
+            if contribution > 0.3 {
+                let text = reason(key, item: item, amount: amount)
+                // 没有具体解释的特征（「它是帖子」这种）不占位：卡上只留能读的两条。
+                if !text.isEmpty { parts.append((contribution, text)) }
+            }
         }
 
         // 偏好文档里提到这条线，就一直给它一点倾斜（改文档立刻生效）
@@ -210,6 +218,9 @@ enum ValueModel {
                 return L.t("\(item.createdAt.agoText)发布", "released \(item.createdAt.agoText)")
             case .story:
                 return item.createdAt.agoText
+            case .post:
+                // 帖子的时间在卡头已经写了一次，别在页脚说第二遍。
+                return ""
             }
         case "points":
             return L.t("\(item.stars ?? 0) 分", "\(item.stars ?? 0) points")
