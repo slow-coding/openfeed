@@ -272,7 +272,7 @@ struct FeedRow: View {
                     .monospacedDigit()
             }
             separator
-            Text(item.createdAt.agoText)
+            Text(item.trendPeriod.map(L.trendPeriod) ?? item.createdAt.agoText)
                 .foregroundStyle(.secondary.opacity(0.85))
                 .fixedSize()
         }

@@ -44,11 +44,17 @@ enum Merge {
         byID = byID.filter { $0.value.kind != .release || $0.value.subtitle.contains(" ") }
         var added = 0
 
-        // 同一条仓库可能被好几条查询命中：留第一次出现的那条兴趣线，星数取最大值。
+        // 同一条仓库可能被好几条查询命中：留第一次出现的那条兴趣线，星数取最大值；
+        // 星数一样时榜上的那条更值钱——它有「今天涨了多少」，也知道该归哪条线。
         var uniqueRepos: [String: RepoHit] = [:]
         for hit in repos {
             let key = hit.fullName.lowercased()
-            if let old = uniqueRepos[key], old.stars >= hit.stars { continue }
+            if let old = uniqueRepos[key] {
+                if hit.stars > old.stars || (hit.stars == old.stars && hit.trending && !old.trending) {
+                    uniqueRepos[key] = hit
+                }
+                continue
+            }
             uniqueRepos[key] = hit
         }
 
@@ -65,6 +71,18 @@ enum Merge {
             let existingItem = byID["repo:\(key)"]
             let climbed = (delta ?? 0) >= 300
 
+            // 榜上还在：只更新星数和今天涨了多少，不降成「新进来的一条」。
+            // 反复手动刷新时，同一批榜不该每次都被算成新增。
+            if !isFirstSighting, hit.trending, let existingItem {
+                var live = existingItem
+                live.stars = hit.stars
+                live.language = hit.language ?? live.language
+                if let gained = hit.starsGained { live.starsDelta = gained }
+                live.trendPeriod = hit.trendPeriod ?? live.trendPeriod
+                byID[live.id] = live
+                continue
+            }
+
             if isFirstSighting {
                 // 「还在涨」那几条查询一把能拉回几百个老项目：第一次只记账，不上版面。
                 // 从第二天起它们有了星数差，真涨起来的才冒头。
@@ -77,8 +95,9 @@ enum Merge {
                 let days = now.timeIntervalSince(existingItem.foundAt) / 86_400
                 if !(climbed && days >= 3) { continue }
             } else {
-                // 上一轮被上限挤掉的：只有涨星才给它第二次机会。
-                if !climbed { continue }
+                // 上一轮被上限挤掉的：只有涨星才给它第二次机会；榜上的除外，
+                // 它这次又是榜上今天在涨的那批。
+                if !climbed, hit.trendPeriod == nil { continue }
             }
 
             index.repos[key] = SeenRepo(
@@ -99,7 +118,8 @@ enum Merge {
                 avatarURL: hit.avatarURL,
                 stars: hit.stars,
                 language: hit.language,
-                starsDelta: delta,
+                starsDelta: hit.trendPeriod != nil ? (hit.starsGained ?? delta) : delta,
+                trendPeriod: hit.trendPeriod,
                 createdAt: hit.createdAt,
                 foundAt: existingItem?.foundAt ?? now,
                 lane: hit.lane,
@@ -176,10 +196,15 @@ enum Merge {
         }
 
         // 一天最多进 60 条，按价值挑；被挤掉的照样在 seen 里，只是今天不上版面。
+        // 版本 / 讨论 / 自己写的帖有明确来源，一天就十几条：先占位，上限挤的是搜来的项目。
         let existingIDs = Set(existing.map { $0.id })
         let fresh = byID.values.filter { $0.foundAt == now && !existingIDs.contains($0.id) }
         if fresh.count > 60 {
-            let keep = Set(fresh.sorted { $0.value > $1.value }.prefix(60).map { $0.id })
+            var keep = Set(fresh.filter { $0.kind != .repo }.map(\.id))
+            for item in fresh.filter({ $0.kind == .repo }).sorted(by: { $0.value > $1.value })
+            where keep.count < 60 {
+                keep.insert(item.id)
+            }
             for item in fresh where !keep.contains(item.id) {
                 byID.removeValue(forKey: item.id)
             }

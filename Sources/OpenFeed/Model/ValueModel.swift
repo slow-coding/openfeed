@@ -138,8 +138,13 @@ enum ValueModel {
             if let delta = item.starsDelta, delta > 0 {
                 f["delta"] = log10(1 + Double(delta))
             }
-            let days = max(0, now.timeIntervalSince(item.createdAt) / 86_400)
-            f["fresh"] = max(0, 30 - days) / 30
+            if item.trendPeriod == nil {
+                let days = max(0, now.timeIntervalSince(item.createdAt) / 86_400)
+                f["fresh"] = max(0, 30 - days) / 30
+            } else {
+                // 榜上的仓库没有建仓日期：新鲜度换成「它在榜上」这个信号。
+                f["trend"] = 1
+            }
         case .release:
             // 版本本身也是新闻，但它不该盖过今天新出现的东西：最多加 13 分。
             let hours = max(0, now.timeIntervalSince(item.createdAt) / 3_600)
@@ -159,7 +164,7 @@ enum ValueModel {
     /// 每个特征的基础权重；学习到的偏好叠加在基础权重上（wlane 的基线是 0）。
     private static let base: [String: Double] = [
         "kind:repo": 4, "kind:release": 12, "kind:story": 6, "kind:post": 10,
-        "stars": 6, "delta": 9, "fresh": 26, "points": 16,
+        "stars": 6, "delta": 9, "fresh": 26, "points": 16, "trend": 10,
         "lane:": 0, "explore": 0
     ]
 
@@ -208,6 +213,10 @@ enum ValueModel {
         case "stars":
             return L.t("\((item.stars ?? 0).starText) 星", "\((item.stars ?? 0).starText) stars")
         case "delta":
+            if let period = item.trendPeriod {
+                return L.t("\(L.trendPeriod(period)) · 涨 \((item.starsDelta ?? 0).starText) 星",
+                           "\(L.trendPeriod(period)) · up \((item.starsDelta ?? 0).starText)")
+            }
             return L.t("这轮涨 \((item.starsDelta ?? 0).starText) 星",
                        "up \((item.starsDelta ?? 0).starText) this round")
         case "fresh":

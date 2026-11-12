@@ -39,6 +39,9 @@ struct FeedItem: Codable, Identifiable, Hashable {
     var stars: Int?
     var language: String?
     var starsDelta: Int?
+    /// 来自 GitHub Trending 榜："daily" / "weekly" / "monthly"。榜上没有建仓日期，
+    /// 界面就把「几天前建的」换成「今日榜 / 本周榜」。
+    var trendPeriod: String?
     var createdAt: Date
     var foundAt: Date
     var lane: String
@@ -90,19 +93,21 @@ struct FeedItem: Codable, Identifiable, Hashable {
 
     enum CodingKeys: String, CodingKey {
         case id, kind, title, subtitle, summary, url, imageURL, avatarURL, keyImagePath
-        case stars, language, starsDelta, createdAt, foundAt, lane, visitedAt
+        case stars, language, starsDelta, trendPeriod, createdAt, foundAt, lane, visitedAt
         case isExploration, value, reasons, coreLine, rating
     }
 
     init(id: String, kind: FeedKind, title: String, subtitle: String, summary: String, url: URL,
          imageURL: URL?, avatarURL: URL?, keyImagePath: String? = nil, stars: Int?, language: String?,
-         starsDelta: Int?, createdAt: Date, foundAt: Date, lane: String, visitedAt: Date? = nil,
+         starsDelta: Int?, trendPeriod: String? = nil, createdAt: Date, foundAt: Date, lane: String,
+         visitedAt: Date? = nil,
          isExploration: Bool = false, value: Double = 0, reasons: [String] = [],
          coreLine: String? = nil, rating: Int = 0) {
         self.id = id; self.kind = kind; self.title = title; self.subtitle = subtitle
         self.summary = summary; self.url = url; self.imageURL = imageURL; self.avatarURL = avatarURL
         self.keyImagePath = keyImagePath; self.stars = stars; self.language = language
-        self.starsDelta = starsDelta; self.createdAt = createdAt; self.foundAt = foundAt
+        self.starsDelta = starsDelta; self.trendPeriod = trendPeriod
+        self.createdAt = createdAt; self.foundAt = foundAt
         self.lane = lane; self.visitedAt = visitedAt; self.isExploration = isExploration
         self.value = value; self.reasons = reasons; self.coreLine = coreLine
     }
@@ -122,6 +127,7 @@ struct FeedItem: Codable, Identifiable, Hashable {
         stars = try box.decodeIfPresent(Int.self, forKey: .stars)
         language = try box.decodeIfPresent(String.self, forKey: .language)
         starsDelta = try box.decodeIfPresent(Int.self, forKey: .starsDelta)
+        trendPeriod = try box.decodeIfPresent(String.self, forKey: .trendPeriod)
         createdAt = try box.decode(Date.self, forKey: .createdAt)
         foundAt = try box.decode(Date.self, forKey: .foundAt)
         lane = try box.decode(String.self, forKey: .lane)

@@ -127,6 +127,39 @@ enum Probe {
             }
         }
 
+        if arguments.contains("--trending-live") {
+            // 真撞一次 github.com/trending：验的是 URLSession 这条路径，不是解析函数。
+            let fetcher = Fetcher()
+            let lanes = Lanes.table(FeedConfig.load())
+            var live: [[String: Any]] = []
+            for period in ["daily", "weekly"] {
+                let out = await fetcher.trending(period: period, lanes: lanes, limit: 20)
+                live.append(["period": period, "rows": out.total, "kept": out.hits.count,
+                             "error": out.error ?? "", "names": out.hits.map(\.fullName)])
+            }
+            report["trendingLive"] = live
+        }
+
+        if let index = arguments.firstIndex(of: "--trending-check"), index + 1 < arguments.count {
+            // 夹具是离线的一页榜：解析规则改坏了这里先响，不用等外网。
+            // 词表写死在这里，不读 config——门要验的是解析与筛选的规则，不是他那份配置。
+            let path = arguments[index + 1]
+            let html = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
+            let table = [
+                Lanes.Lane(name: "Agents", words: ["coding agent", "codex"]),
+                Lanes.Lane(name: "Local", words: ["llm inference"])
+            ]
+            let daily = Fetcher.parseTrending(html, period: "daily", lanes: table)
+            let weekly = Fetcher.parseTrending(html, period: "weekly", lanes: table)
+            report["trendingRows"] = daily.total
+            report["trendingKept"] = daily.hits.count
+            report["trendingItems"] = daily.hits.map { hit in
+                ["name": hit.fullName, "lane": hit.lane, "stars": hit.stars,
+                 "gained": hit.starsGained ?? -1, "period": hit.trendPeriod ?? ""]
+            }
+            report["trendingWeeklyPeriod"] = weekly.hits.first?.trendPeriod ?? ""
+        }
+
         if arguments.contains("--cache-check") {
             let store = ImageStore.shared
             let fmt = DateFormatter()

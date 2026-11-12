@@ -36,4 +36,15 @@ enum L {
         default: return name
         }
     }
+
+    /// 榜的时间窗。中文写「榜」是因为这个数不是 app 自己算的涨幅；
+    /// 英文那个词已经说明了它的来历（涨星），再长就把前面那条兴趣线挤掉。
+    static func trendPeriod(_ period: String) -> String {
+        switch period {
+        case "daily": return t("今日榜", "daily")
+        case "weekly": return t("本周榜", "weekly")
+        case "monthly": return t("本月榜", "monthly")
+        default: return period
+        }
+    }
 }

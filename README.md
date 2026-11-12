@@ -65,6 +65,7 @@ The whole feed is defined by one JSON file, `~/Library/Application Support/OpenF
 | `exploreLanes` | Lanes you did not ask for. Their rows are dimmed, tagged `探索`, ranked slightly lower, and promoted automatically once you open or drag them. |
 | `laneKeywords` | Optional words per lane. Without it, a lane is recognised in `preferences.md` by its own name. |
 | `signals` | The outside world — X accounts and blogs. Off the schedule: it only runs when you pull it by hand. See below. |
+| `trending` | The list GitHub puts up each day, cut to your lanes. See below. |
 | `uiLang` | `"en"` or `"zh"` for the interface and the model-written summaries. Empty follows the system language. |
 | `llmBaseURL` / `llmModel` | Any OpenAI-compatible `/chat/completions` endpoint, e.g. `https://api.deepseek.com` + `deepseek-chat`, or a local Ollama / LM Studio server. Left empty, nothing is sent and rows show the repository description as-is. |
 
@@ -104,6 +105,22 @@ Pull them when you can reach the outside world: menu **External sources · pull 
 | `keepDays` | How long a post stays in the panel. Longer than the two days GitHub items get, because a pull is expensive. |
 
 Posts are filed under the **Posts** chip (kind `post`, lane `外部`), deduped by URL forever, and never re-ranked by a GitHub fetch. A pull that reaches nothing says so in the status line instead of failing silently; a pull where some sources are down still keeps what it got and reports how many were unreachable.
+
+### Trending — what GitHub puts up, cut to your lanes
+
+github.com/trending has no API. The panel reads the page you would read yourself: daily and weekly, one request each, no token and no search quota. The list is unpersonalised and mostly noise, so a row only survives if it hits a lane — the same `laneKeywords` table `preferences.md` is matched with, longest matching word wins. Stars and the gain (`↑1.2k`) are taken from the list itself, so a repository that is up today does not have to wait two days for a local baseline. Its meta line says 今日榜 / 本周榜 instead of a creation date, because the list does not carry one. A repository already in the panel is not pushed back in as new: a later pull only refreshes its stars and gain.
+
+```json
+"trending": { "enabled": true, "limit": 20, "periods": ["daily", "weekly"] }
+```
+
+| field | meaning |
+| --- | --- |
+| `enabled` | Off means github.com is not touched at all. |
+| `limit` | Rows each list may contribute after the lane filter. |
+| `periods` | `daily` and/or `weekly`, pulled one after the other — two parallel requests to github.com time out together on some networks. |
+
+The point of this source is that it is measured for you: a repository climbing at 500 stars a day is a different signal from one that has 40k stars and stopped. `scripts/fixtures/trending/daily.html` is a saved page; `scripts/check-fast.sh` parses it offline, so a broken extractor fails without the network.
 
 ### Preferences
 

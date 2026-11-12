@@ -32,9 +32,30 @@ struct QueryConfig: Codable {
     }
 }
 
+/// GitHub 的 Trending 榜：搜索答的是「有什么」，榜答的是「今天大家在追什么」。
+/// 榜上的仓库不按创建日筛，只按 config 里的兴趣线过滤。
+struct TrendingConfig: Codable {
+    var enabled: Bool = true
+    /// 取哪几个榜，按顺序优先：daily / weekly / monthly
+    var periods: [String] = ["daily", "weekly"]
+    /// 每个榜最多留几条（过滤后）
+    var limit: Int = 20
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try box.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        periods = try box.decodeIfPresent([String].self, forKey: .periods) ?? ["daily", "weekly"]
+        limit = try box.decodeIfPresent(Int.self, forKey: .limit) ?? 20
+    }
+}
+
 struct FeedConfig: Codable {
     var hour: Int = 9
     var queries: [QueryConfig] = FeedConfig.defaultQueries
+    /// 从 github.com/trending 抄的榜，跟搜索一起进 Repos 那一栅
+    var trending: TrendingConfig = TrendingConfig()
     var releases: [String] = FeedConfig.defaultReleases
     var stories: [String] = FeedConfig.defaultStories
     var allowImages: Bool = true
@@ -60,6 +81,7 @@ struct FeedConfig: Codable {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         hour = try box.decodeIfPresent(Int.self, forKey: .hour) ?? 9
         queries = try box.decodeIfPresent([QueryConfig].self, forKey: .queries) ?? Self.defaultQueries
+        trending = try box.decodeIfPresent(TrendingConfig.self, forKey: .trending) ?? TrendingConfig()
         releases = try box.decodeIfPresent([String].self, forKey: .releases) ?? Self.defaultReleases
         stories = try box.decodeIfPresent([String].self, forKey: .stories) ?? Self.defaultStories
         allowImages = try box.decodeIfPresent(Bool.self, forKey: .allowImages) ?? true

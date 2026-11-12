@@ -399,6 +399,18 @@ final class FeedStore: ObservableObject {
         let stories = await storyHits
         report.append(L.t("版本 \(releases.count) 条 / 讨论 \(stories.count) 条",
                               "releases \(releases.count) / discussions \(stories.count)"))
+
+        // 榜单不能跟搜索挤在一起发：这台机器上 URLSession 对 github.com 的连接
+        // 在并发风里会整批超时，空下来一次拿一页是稳的。
+        let trend = await loadTrending(fetcher: fetcher, now: now)
+        repos.append(contentsOf: trend.hits)
+        if let error = trend.error {
+            report.append(L.t("榜单 \(trend.hits.count) 条 ✗ \(error)",
+                              "trending \(trend.hits.count) ✗ \(error)"))
+        } else if config.trending.enabled {
+            report.append(L.t("榜单 \(trend.total) 条 · 留下 \(trend.hits.count) 条",
+                              "trending \(trend.total) → \(trend.hits.count) in lanes"))
+        }
         if !authorized {
             report.append(L.t("未授权：只跑 \(total) 条查询，额度 10 次/分",
                              "unauthorized: \(total) queries only, 10/min"))
@@ -457,6 +469,32 @@ final class FeedStore: ObservableObject {
         }
         syncBookmarkCopies()
         save()
+    }
+
+    private struct TrendingPull {
+        var hits: [RepoHit] = []
+        var total: Int = 0
+        var error: String?
+    }
+
+    /// 榜是 HTML，跟搜索线并行跑；挂了只报一行，不拖垮今天这一轮。
+    private func loadTrending(fetcher: Fetcher, now: Date) async -> TrendingPull {
+        let trending = config.trending
+        guard trending.enabled else { return TrendingPull() }
+        let lanes = Lanes.table(config)
+        let periods = trending.periods.filter { ["daily", "weekly", "monthly"].contains($0) }
+        guard !periods.isEmpty else { return TrendingPull() }
+
+        var pull = TrendingPull()
+        // 一次发一页：两个榜并行发在这台机器上会把整个域名拖成超时。
+        for period in periods {
+            let out = await fetcher.trending(period: period, lanes: lanes,
+                                             limit: trending.limit, now: now)
+            pull.hits.append(contentsOf: out.hits)
+            pull.total += out.total
+            if let error = out.error { pull.error = error }
+        }
+        return pull
     }
 
     private func loadReleases(fetcher: Fetcher, since: Date) async -> [ReleaseHit] {

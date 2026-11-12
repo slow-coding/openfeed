@@ -14,6 +14,12 @@ struct RepoHit {
     let lane: String
     /// 「还在涨」那一类查询：只在已经跟踪过的项目上用来算涨星，不直接往 feed 里塞
     let velocity: Bool
+    /// 从 GitHub Trending 榜抄来的：星数是总数，涨幅用榜上写的那个数
+    var trending: Bool = false
+    /// "daily" / "weekly" / "monthly"
+    var trendPeriod: String? = nil
+    /// 榜上写的这段时间涨了多少星
+    var starsGained: Int? = nil
 }
 
 struct ReleaseHit {
@@ -114,6 +120,100 @@ struct Fetcher {
             let text = (hit.fullName + " " + hit.description + " " + hit.topics.joined(separator: " ")).lowercased()
             return anchors.contains { text.contains($0) }
         }
+    }
+
+    // MARK: - GitHub Trending 榜
+
+    /// 榜是 HTML，没有 API。跟搜索一样占一并发位置，但不要额度。
+    func trending(period: String, lanes: [Lanes.Lane], limit: Int, now: Date = Date())
+        async -> (hits: [RepoHit], total: Int, error: String?) {
+        guard let url = URL(string: "https://github.com/trending?since=\(period)") else {
+            return ([], 0, "bad url")
+        }
+        var request = URLRequest(url: url, timeoutInterval: 8)
+        // 不给 UA 的话 github.com 会当成脚本：它一直是 200，但拿到的壳不一定有榜。
+        request.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+                         + "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15",
+                         forHTTPHeaderField: "User-Agent")
+        request.setValue("text/html", forHTTPHeaderField: "Accept")
+
+        // 这台机器上 URLSession 连 github.com 会成片超时（curl 一直是通的），
+        // 一页一两秒就能拿到的请求，值得给三次机会。
+        var html: String?
+        var lastError = "no response"
+        for attempt in 1...3 {
+            do {
+                let (data, response) = try await session.data(for: request)
+                guard let status = response as? HTTPURLResponse else { lastError = "not http"; continue }
+                guard status.statusCode == 200 else { lastError = "HTTP \(status.statusCode)"; break }
+                guard let text = String(data: data, encoding: .utf8) else {
+                    lastError = "\(data.count)B not utf8"; break
+                }
+                html = text
+                break
+            } catch {
+                lastError = (error as NSError).localizedDescription
+                if attempt < 3 { try? await Task.sleep(nanoseconds: 600_000_000) }
+            }
+        }
+        guard let html else { return ([], 0, lastError) }
+
+        var parsed = Self.parseTrending(html, period: period, lanes: lanes, now: now)
+        if parsed.hits.count > limit { parsed.hits = Array(parsed.hits.prefix(limit)) }
+        return (parsed.hits, parsed.total, nil)
+    }
+
+    /// 纯解析，夹具能直接喂。榜上没有建仓日期、没有 topics，只有语言、总星和这段时间涨的星；
+    /// 能不能留下看 `laneKeywords` 对不上的就丢——榜是大家的榜，feed 只看你那几条线。
+    static func parseTrending(_ html: String, period: String, lanes: [Lanes.Lane], now: Date = Date())
+        -> (hits: [RepoHit], total: Int) {
+        let rows = matches(#"<article class="Box-row">([\s\S]*?)</article>"#, in: html)
+        var hits: [RepoHit] = []
+
+        for row in rows {
+            guard let slug = firstMatch(#"<h2[^>]*>[\s\S]*?href="/([\w.\-]+/[\w.\-]+)""#, in: row),
+                  let starsText = firstMatch(#"/stargazers"[^>]*>[\s\S]*?</svg>\s*([\d,]+)"#, in: row),
+                  let stars = Int(starsText.replacingOccurrences(of: ",", with: ""))
+            else { continue }
+
+            let gained = firstMatch(#"([\d,]+)\s+stars\s+(?:today|this week|this month)"#, in: row)
+                .flatMap { Int($0.replacingOccurrences(of: ",", with: "")) }
+            let language = firstMatch(#"itemprop="programmingLanguage">([^<]+)<"#, in: row)
+            let description = firstMatch(#"<p class="col-9 color-fg-muted my-1[^"]*">([\s\S]*?)</p>"#, in: row)
+                .map(plainText) ?? ""
+            guard let lane = Lanes.match(text: slug + " " + description, table: lanes) else { continue }
+
+            hits.append(RepoHit(
+                fullName: slug,
+                description: description,
+                language: language,
+                stars: stars,
+                url: URL(string: "https://github.com/\(slug)")!,
+                imageURL: URL(string: "https://opengraph.githubassets.com/1/\(slug)"),
+                avatarURL: nil,
+                createdAt: now,
+                pushedAt: nil,
+                topics: [],
+                lane: lane,
+                velocity: false,
+                trending: true,
+                trendPeriod: period,
+                starsGained: gained
+            ))
+        }
+        return (hits, rows.count)
+    }
+
+    private static func matches(_ pattern: String, in text: String) -> [String] {
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+        let ns = text as NSString
+        return regex.matches(in: text, range: NSRange(location: 0, length: ns.length)).compactMap { match in
+            match.numberOfRanges > 1 ? ns.substring(with: match.range(at: 1)) : ns.substring(with: match.range)
+        }
+    }
+
+    private static func firstMatch(_ pattern: String, in text: String) -> String? {
+        matches(pattern, in: text).first
     }
 
     // MARK: - Releases
