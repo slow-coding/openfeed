@@ -41,28 +41,6 @@ enum Probe {
             report["report"] = store.snapshot.report
         }
 
-        // 外网那一路：手抽一次。验的是真起一张 URLSession 去撞源，不是看代码推。
-        if arguments.contains("--signals") {
-            let started = Date()
-            await store.pullSignals()
-            report["signalsSeconds"] = Int(Date().timeIntervalSince(started).rounded())
-            report["signalPhase"] = describe(store.signalPhase)
-            report["signalReport"] = store.snapshot.signalReport
-            report["signalFound"] = store.snapshot.signalFound
-            report["signalAdded"] = store.snapshot.signalAdded
-            report["signalAt"] = store.snapshot.lastSignalAt.map(ISO8601DateFormatter().string) ?? "never"
-            report["posts"] = store.items.filter { $0.kind == .post }.count
-            report["postTop"] = store.items.filter { $0.kind == .post }.prefix(6).map { item -> [String: Any] in
-                ["site": item.subtitle,
-                 "title": item.title,
-                 "age": item.createdAt.agoText,
-                 "value": Int(item.value.rounded()),
-                 "summary": String(item.summary.prefix(70)),
-                 "url": item.url.absoluteString]
-            }
-            report["postOrderToday"] = Array(store.snapshot.order[ImageStore.dayKey(Date())]?.prefix(6) ?? [])
-        }
-
         let today = store.items.filter { $0.isNewToday }
         var byKind: [String: Int] = [:]
         for item in store.items { byKind[item.kind.rawValue, default: 0] += 1 }
@@ -78,6 +56,11 @@ enum Probe {
             .map { "\($0.key)=\(String(format: "%.2f", $0.value))" }
         report["items"] = store.items.count
         report["today"] = today.count
+        // 时间线只分今天 / 更早两组，自检看这里
+        report["sections"] = store.sections().map { section in
+            ["day": ImageStore.dayKey(section.day), "count": section.items.count,
+             "titles": section.items.map(\.title)] as [String: Any]
+        }
         report["byKind"] = byKind
         report["todayByLane"] = byLane
         report["lastSuccess"] = store.snapshot.lastSuccessAt.map(ISO8601DateFormatter().string) ?? "never"
@@ -98,33 +81,6 @@ enum Probe {
                 "core": item.coreLine ?? "",
                 "summary": String(item.summary.prefix(90))
             ]
-        }
-
-        if arguments.contains("--headline-check") {
-            // release 标题的规则：版本号开头要剥掉，剥完没内容就不该出现，标题不能吊在虚词上。
-            let cases: [(String, String?)] = [
-                ("v2.2.0 Security: Node.js runtime and CA certificate updates (October 2026) On October 20", "Security: Node.js runtime and CA certificate"),
-                ("Release 0.166.0-alpha.5.1", nil),
-                ("2.13.0", nil),
-                ("ai@7.0.156 Patch Changes - Updated dependencies [9f19c79]", nil),
-                ("Patch Changes - Updated dependencies", nil),
-                ("Changes since 1.2.17 release(checkpoint): 4.3.1 (9447) release(langgraph): 1.2.18", nil),
-                ("New Features - Added a built-in Vertex AI provider, configured with GOOGLE_CLOUD_PROJECT", "Added a built-in Vertex AI provider, configured"),
-                ("\n- Harness Agents in Teams and Workflows: ClaudeAgent and CodexAgent can now be members", "Harness Agents in Teams and Workflows:"),
-                ("f59b4 Thanks @mattzcarey! - Upgrade the MCP server to MCP TypeScript SDK v2", "Thanks @mattzcarey! - Upgrade the MCP server"),
-                ("added the missing retry so a dropped socket no longer wedges the worker", "added the missing retry so a dropped socket"),
-                ("feat(verify): stand in for DigitalOcean so Managed Agents can be verified by @enyst", "feat(verify): stand in for DigitalOcean"),
-                ("fix(core): allow trusted system paths on Android (Termux) for ripgrep resolution", "fix(core): allow trusted system paths")
-            ]
-            report["headlineCheck"] = cases.map { input, expected in
-                let got = Fetcher.headline(input)?.title
-                return [
-                    "in": String(input.prefix(46)),
-                    "want": expected ?? "(丢掉)",
-                    "got": got ?? "(丢掉)",
-                    "ok": got == expected
-                ]
-            }
         }
 
         if arguments.contains("--trending-live") {
@@ -360,27 +316,27 @@ enum Probe {
             }
         }
 
+
         if arguments.contains("--keep-check") {
-            // GitHub 那一轮跑完，帖子不能被两天的窗口连坐刷掉。
+            // 只留今天与昨天：更早的不该还在版面上。
             let now = Date()
-            func make(_ id: String, _ kind: FeedKind, days: Double) -> FeedItem {
-                FeedItem(id: id, kind: kind, title: id, subtitle: "probe", summary: "",
+            func make(_ id: String, days: Double) -> FeedItem {
+                FeedItem(id: id, kind: .repo, title: id, subtitle: "probe", summary: "",
                          url: URL(string: "https://example.test/\(id)")!, imageURL: nil, avatarURL: nil,
                          stars: nil, language: nil, starsDelta: nil,
                          createdAt: now.addingTimeInterval(days * 86_400),
-                         foundAt: now.addingTimeInterval(days * 86_400), lane: "外部")
+                         foundAt: now.addingTimeInterval(days * 86_400), lane: "探针")
             }
             let existing = [
-                make("post:https://example.test/recent", .post, days: -0.5),
-                make("post:https://example.test/ten-days", .post, days: -10),
-                make("post:https://example.test/a-month", .post, days: -30),
-                make("repo:probe/old-repo", .repo, days: -5)
+                make("repo:probe/kept-today", days: -0.2),
+                make("repo:probe/kept-yesterday", days: -1.2),
+                make("repo:probe/old-repo", days: -5)
             ]
-            let kept = Merge.run(repos: [], releases: [], stories: [], existing: existing,
+            let kept = Merge.run(repos: [], existing: existing,
                                  seen: SeenIndex(), prefs: Preferences(), order: [:],
-                                 exploreLanes: [], now: now, postKeepDays: 21)
+                                 exploreLanes: [], now: now)
             report["keepCheck"] = kept.items.map { $0.id }.sorted()
-            report["keepCheckExpected"] = ["post:https://example.test/recent", "post:https://example.test/ten-days"]
+            report["keepCheckExpected"] = ["repo:probe/kept-today", "repo:probe/kept-yesterday"]
         }
 
         if let index = arguments.firstIndex(of: "--tip"), index + 1 < arguments.count {
@@ -403,26 +359,21 @@ enum Probe {
             try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             for (name, appearance) in [("panel-dark", NSAppearance(named: .darkAqua)),
                                        ("panel-light", NSAppearance(named: .aqua))] {
-                let filters: [(String, FeedFilter)] = shotFilters()
-                for (suffix, filter) in filters {
-                    let file = suffix.isEmpty ? name : "\(name)-\(suffix)"
-                    if let data = await render(store: store, appearance: appearance, filter: filter) {
-                        try? data.write(to: directory.appendingPathComponent("\(file).png"))
-                    }
+                if let data = await render(store: store, appearance: appearance) {
+                    let name = CommandLine.arguments.contains("--saved") ? "\(name)-saved" : name
+                    try? data.write(to: directory.appendingPathComponent("\(name).png"))
                 }
             }
             report["snapshotDir"] = directory.path
         }
 
         if let index = arguments.firstIndex(of: "--preview"), index + 1 < arguments.count,
-           let item = arguments.contains("--preview-posts")
-               ? store.items.first(where: { $0.kind == .post })
-               : store.sections().first?.items.first {
+           let item = store.sections().first?.items.first {
             let directory = URL(fileURLWithPath: arguments[index + 1])
             try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             _ = await KeyImage.display(item)
-            for (name, appearance) in [(item.kind == .post ? "post-dark" : "preview-dark", NSAppearance(named: .darkAqua)),
-                                       (item.kind == .post ? "post-light" : "preview-light", NSAppearance(named: .aqua))] {
+            for (name, appearance) in [("preview-dark", NSAppearance(named: .darkAqua)),
+                                       ("preview-light", NSAppearance(named: .aqua))] {
                 if let data = await renderPreview(item: item, appearance: appearance,
                                                  saved: BookmarksFile.load().contains { $0.id == item.id }) {
                     try? data.write(to: directory.appendingPathComponent("\(name).png"))
@@ -437,16 +388,6 @@ enum Probe {
         }
         NSApp.terminate(nil)
         exit(0)
-    }
-
-    /// 截图看哪一栏：`--filter posts` / `--filter saved`；老参数 `--filter-saved` 照旧认。
-    private static func shotFilters() -> [(String, FeedFilter)] {
-        let arguments = CommandLine.arguments
-        if let index = arguments.firstIndex(of: "--filter"), index + 1 < arguments.count,
-           let filter = FeedFilter(rawValue: arguments[index + 1]) {
-            return [(arguments[index + 1], filter)]
-        }
-        return arguments.contains("--filter-saved") ? [("saved", .saved)] : [("", .all)]
     }
 
     private static func describe(_ phase: FeedStore.Phase) -> String {
@@ -543,8 +484,7 @@ enum Probe {
 
     /// 把一个真的窗口摆到屏幕外再截图：这样 SwiftUI 的异步任务（缩略图）才会真的跑。
     @MainActor
-    private static func render(store: FeedStore, appearance: NSAppearance?,
-                              filter: FeedFilter = .all) async -> Data? {
+    private static func render(store: FeedStore, appearance: NSAppearance?) async -> Data? {
         let size = NSSize(width: T.width, height: T.height)
         // 底色要现画，不能用 layer 的 cgColor：它是赋值那一刻的解析结果，切到浅色也不会变。
         let root = BackdropView(frame: NSRect(origin: .zero, size: size))
@@ -563,7 +503,7 @@ enum Probe {
             onMenu: { _ in },
             forceHoverID: CommandLine.arguments.contains("--hover")
                 ? store.sections().first?.items.first?.id : nil,
-            initialFilter: filter
+            showingSaved: CommandLine.arguments.contains("--saved")
         )
         let host = NSHostingView(rootView: panel)
         host.frame = root.bounds

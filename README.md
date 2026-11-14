@@ -10,9 +10,10 @@ A macOS menu-bar feed for people who read GitHub for a living. Every morning it 
 
 GitHub search answers "what exists". What you need each morning is "what changed, and of that, what deserves ten minutes". OpenFeed fetches on a schedule, dedupes against everything it has already shown you, scores what is left, and caps the day at sixty rows. You get a short list, not another firehose.
 
-- **Hover a row** — a card shows the repository's key image from its README, a one-line summary of what it actually does, and the two reasons it scored where it did.
+- **Timeline** — two groups only: **Today**, and **Earlier** for everything found before today. A refresh drops what it just found on top of Today.
+- **Hover a row** — a card shows the repository's key image from its README, a one-line summary of what it actually does, and the two reasons it scored where it did. A row you have opened keeps the hover tint, so the ones you have read sit in a different colour from the ones you have not.
 - **Click** — opens it in the browser.
-- **Bookmark** — the bookmark button on a row (or on the card) files it away for later. The **Saved** chip switches the panel to just what you filed, grouped by the day you filed it. Saved rows do not expire with the feed's two-day window: the bookmark list keeps its own copy of each item.
+- **Bookmark** — the bookmark button on a row (or on the card) files it away for later. The bookmark button in the header switches the panel to just what you filed, grouped by the day you filed it. Saved rows do not expire with the feed's two-day window: the bookmark list keeps its own copy of each item.
 - **Five stars under the card** — rating the row retrains the ranking; so does dragging a row above another.
 - **Preferences you can read** — a plain Markdown file, one line per thing you care about. No hidden weights to reverse-engineer.
 
@@ -45,8 +46,6 @@ The whole feed is defined by one JSON file, `~/Library/Application Support/OpenF
     { "lane": "本地优先", "q": "topic:local-first stars:>300 created:>{since}",
       "days": 60, "limit": 8, "must": ["local-first", "offline", "crdt"] }
   ],
-  "releases": ["vercel/ai", "openai/codex"],
-  "stories": ["AI coding agent"],
   "exploreLanes": ["本地优先"],
   "laneKeywords": { "本地优先": ["离线", "local-first"] }
 }
@@ -60,51 +59,11 @@ The whole feed is defined by one JSON file, `~/Library/Application Support/OpenF
 | `days` / `limit` | Search window in days, and how many hits this query may contribute. |
 | `must` | At least one of these must appear in the repo's name, description or topics. Topics are self-declared, so without this gate a query like "knowledge graph" drags in exam-prep repos. |
 | `needsAuth` | Skipped when no GitHub token is configured (unauthenticated search is 10 requests/minute). |
-| `releases` | Repositories whose releases you want (atom feed, does not spend search quota). |
-| `stories` | Hacker News keywords. |
 | `exploreLanes` | Lanes you did not ask for. Their rows are dimmed, tagged `探索`, ranked slightly lower, and promoted automatically once you open or drag them. |
 | `laneKeywords` | Optional words per lane. Without it, a lane is recognised in `preferences.md` by its own name. |
-| `signals` | The outside world — X accounts and blogs. Off the schedule: it only runs when you pull it by hand. See below. |
 | `trending` | The list GitHub puts up each day, cut to your lanes. See below. |
 | `uiLang` | `"en"` or `"zh"` for the interface and the model-written summaries. Empty follows the system language. |
 | `llmBaseURL` / `llmModel` | Any OpenAI-compatible `/chat/completions` endpoint, e.g. `https://api.deepseek.com` + `deepseek-chat`, or a local Ollama / LM Studio server. Left empty, nothing is sent and rows show the repository description as-is. |
-
-### Signals — X and blogs, pulled by hand
-
-GitHub answers "what exists". A lot of the useful thinking in this field never becomes a repository: it is a post by someone who builds models, or an engineering blog that ships once a week. Those live in `signals`, and they are deliberately **not** on the 09:00 schedule — they usually sit outside the network you have, so a timer would just burn twelve seconds of timeout every morning.
-
-Pull them when you can reach the outside world: menu **External sources · pull once** (⌘E), the **Pull** button that sits in the panel header on the **Posts** chip, or `OpenFeed --probe --signals`. Nothing else touches it.
-
-```json
-"signals": {
-  "enabled": true,
-  "feeds": [
-    "https://simonwillison.net/atom/everything/",
-    "https://huggingface.co/blog/feed.xml",
-    "https://blog.google/technology/ai/rss/",
-    "https://www.latent.space/feed",
-    "https://openai.com/news/rss.xml"
-  ],
-  "xAccounts": ["karpathy", "swyx", "simonw", "omarsar0", "_akhaliq", "hwchase17"],
-  "xRelay": "https://rsshub.app/twitter/user/{account}",
-  "keywords": ["agent", "llm", "model", "coding", "mcp", "大模型", "智能体"],
-  "blocked": ["politics", "election", "政治", "战争"],
-  "limit": 24,
-  "perFeed": 6,
-  "keepDays": 21
-}
-```
-
-| field | meaning |
-| --- | --- |
-| `feeds` | Any Atom or RSS URL. Each one reports back its own count, so a dead one is visible instead of silent. |
-| `xAccounts` / `xRelay` | x.com's own API needs a paid tier, so X comes through a relay that returns Atom/RSS: `{account}` is replaced with each handle. Point it at your own instance, Nitter, or RSSHub. `xRelay` empty means X is not touched at all. |
-| `keywords` | Keep a post only if its title or summary hits one of these. English matches whole words. Empty keeps everything. |
-| `blocked` | Dropped on the same test. Politics and current affairs do not belong in this feed. |
-| `limit` / `perFeed` | Cap on one pull, and per source — one daily blog should not fill the whole draw. |
-| `keepDays` | How long a post stays in the panel. Longer than the two days GitHub items get, because a pull is expensive. |
-
-Posts are filed under the **Posts** chip (kind `post`, lane `外部`), deduped by URL forever, and never re-ranked by a GitHub fetch. A pull that reaches nothing says so in the status line instead of failing silently; a pull where some sources are down still keeps what it got and reports how many were unreachable.
 
 ### Trending — what GitHub puts up, cut to your lanes
 
@@ -146,9 +105,7 @@ Deleting `seen.json` makes the app forget every repository it has seen.
 swift build -c release --scratch-path ~/Library/Caches/openfeed-build/swiftpm
 
 OpenFeed --probe --fetch                    # fetch once, print per-query hit counts
-OpenFeed --probe --signals                  # pull the outside sources once, print per-source counts
-OpenFeed --probe --keep-check               # old posts survive a GitHub refresh; repos still expire
-OpenFeed --probe --snapshot /tmp/shots --filter posts   # render a filter offscreen
+OpenFeed --probe --keep-check               # only today and yesterday survive the window
 OpenFeed --probe --snapshot /tmp/shots      # render the panel offscreen, dark + light
 OpenFeed --probe --dump --schedule          # read what is on disk, plus the 9am rule cases
 OpenFeed --probe --images                   # time image resolution for the top rows

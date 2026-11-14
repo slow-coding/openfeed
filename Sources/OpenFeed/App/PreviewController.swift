@@ -117,6 +117,9 @@ final class PreviewController {
         panel?.orderOut(nil)
     }
 
+    /// 这张卡自己的窗口：点外面收面板时要能区分「点在卡上」。
+    var cardWindow: NSWindow? { panel }
+
     /// 只做一件事：内容到了把高度收好。不做「鼠标走了就收」——那是他明确不要的。
     private func startSizing() {
         sizeTimer?.invalidate()

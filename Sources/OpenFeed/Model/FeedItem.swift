@@ -153,23 +153,14 @@ struct FeedSnapshot: Codable {
     var lastCacheSweepCount: Int = 0
     /// 今天手动刷新过几次。靠它往后翻页：第一刷拿第 2 页，第二刷拿第 3 页。
     var scanRound: Int = 0
-    /// 上次手抽外网源的时间，与那一次抽到 / 净新增几条
-    var lastSignalAt: Date?
-    var signalFound: Int = 0
-    var signalAdded: Int = 0
-    /// 每个源几条、哪个挂了
-    var signalReport: [String] = []
 
     init(generatedAt: Date, items: [FeedItem], lastSuccessAt: Date?, report: [String] = [],
          order: [String: [String]] = [:], lastCacheSweep: Date? = nil, lastCacheSweepCount: Int = 0,
-         scanRound: Int = 0, lastSignalAt: Date? = nil, signalFound: Int = 0,
-         signalAdded: Int = 0, signalReport: [String] = []) {
+         scanRound: Int = 0) {
         self.generatedAt = generatedAt; self.items = items; self.lastSuccessAt = lastSuccessAt
         self.report = report; self.order = order
         self.lastCacheSweep = lastCacheSweep; self.lastCacheSweepCount = lastCacheSweepCount
         self.scanRound = scanRound
-        self.lastSignalAt = lastSignalAt; self.signalFound = signalFound
-        self.signalAdded = signalAdded; self.signalReport = signalReport
     }
 
     init(from decoder: Decoder) throws {
@@ -182,10 +173,6 @@ struct FeedSnapshot: Codable {
         lastCacheSweep = try box.decodeIfPresent(Date.self, forKey: .lastCacheSweep)
         lastCacheSweepCount = try box.decodeIfPresent(Int.self, forKey: .lastCacheSweepCount) ?? 0
         scanRound = try box.decodeIfPresent(Int.self, forKey: .scanRound) ?? 0
-        lastSignalAt = try box.decodeIfPresent(Date.self, forKey: .lastSignalAt)
-        signalFound = try box.decodeIfPresent(Int.self, forKey: .signalFound) ?? 0
-        signalAdded = try box.decodeIfPresent(Int.self, forKey: .signalAdded) ?? 0
-        signalReport = try box.decodeIfPresent([String].self, forKey: .signalReport) ?? []
     }
 }
 

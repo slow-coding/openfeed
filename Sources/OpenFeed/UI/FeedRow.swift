@@ -103,7 +103,7 @@ struct FeedRow: View {
             .padding(.horizontal, T.pad)
             .padding(.vertical, T.rowTop)
             .frame(width: T.width, alignment: .leading)
-            .background(shown ? T.rowHover : Color.clear)
+            .background(shown || seen ? T.rowHover : Color.clear)
             .overlay(alignment: .top) {
                 Rectangle()
                     .fill(T.accent)
@@ -288,10 +288,12 @@ struct FeedRow: View {
 struct SectionHeader: View {
     let day: Date
     let count: Int
+    /// 「更早」那一组装的是今天以前的所有天，不写具体哪天。
+    var isEarlier: Bool = false
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text(day.dayHeader)
+            Text(isEarlier ? L.t("更早", "Earlier") : day.dayHeader)
                 .font(.system(size: T.sectionSize, weight: .semibold))
                 .foregroundStyle(.secondary)
             Text("\(count)")

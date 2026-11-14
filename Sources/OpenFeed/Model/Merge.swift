@@ -29,19 +29,14 @@ struct SeenIndex: Codable {
 enum Merge {
     /// 只留今天和昨天：默认只看当天，最多回退一天。
     static let keepDays = 2
-    /// 外网帖子另算：抽一次不容易，留得比 GitHub 那两天久。
-    static let postKeepDays = 21
 
-    static func run(repos: [RepoHit], releases: [ReleaseHit], stories: [StoryHit],
+    static func run(repos: [RepoHit],
                     existing: [FeedItem], seen: SeenIndex, prefs: Preferences,
-                    order: [String: [String]], exploreLanes: Set<String>, now: Date,
-                    postKeepDays: Int = Merge.postKeepDays)
+                    order: [String: [String]], exploreLanes: Set<String>, now: Date)
         -> (items: [FeedItem], seen: SeenIndex, added: Int, order: [String: [String]]) {
         var index = seen
         let muted = seen.mutedSet
         var byID = Dictionary(uniqueKeysWithValues: existing.map { ($0.id, $0) })
-        // release 的标题改成取正文了，副标题里也带上版本号：盘上旧行（副标题只有 owner/repo）整体丢掉，下次抓取按新规则重建。
-        byID = byID.filter { $0.value.kind != .release || $0.value.subtitle.contains(" ") }
         var added = 0
 
         // 同一条仓库可能被好几条查询命中：留第一次出现的那条兴趣线，星数取最大值；
@@ -121,7 +116,8 @@ enum Merge {
                 starsDelta: hit.trendPeriod != nil ? (hit.starsGained ?? delta) : delta,
                 trendPeriod: hit.trendPeriod,
                 createdAt: hit.createdAt,
-                foundAt: existingItem?.foundAt ?? now,
+                // 重新冒头的也记成今天发现的：刷新拿到的进今天那一组，不再回到它当初的旧日子。
+                foundAt: now,
                 lane: hit.lane,
                 visitedAt: existingItem?.visitedAt,
                 isExploration: exploration
@@ -133,78 +129,11 @@ enum Merge {
             byID[item.id] = item
         }
 
-        for hit in releases {
-            let key = "release:\(hit.repo.lowercased())@\(hit.tag)"
-            let seen = byID[key]
-            if var old = seen {
-                // 标题的取法会改：同样的版本号，标题和原文跟着最新的取法走，看过没看过不变。
-                old.title = hit.title
-                old.subtitle = "\(hit.repo) \(hit.tag)"
-                old.summary = String(hit.notes.prefix(220))
-                byID[key] = old
-                continue
-            }
-            var item = FeedItem(
-                id: key,
-                kind: .release,
-                title: hit.title,
-                subtitle: "\(hit.repo) \(hit.tag)",
-                summary: String(hit.notes.prefix(220)),
-                url: hit.url,
-                imageURL: URL(string: "https://opengraph.githubassets.com/1/\(hit.repo)"),
-                avatarURL: nil,
-                stars: nil,
-                language: nil,
-                starsDelta: nil,
-                createdAt: hit.publishedAt,
-                foundAt: now,
-                lane: "关注项目"
-            )
-            let scored = ValueModel.score(item, prefs: prefs, now: now)
-            item.value = scored.value
-            item.reasons = scored.reasons
-            byID[key] = item
-            added += 1
-            freshIDs.append(item.id)
-        }
-
-        for hit in stories {
-            let key = "story:\(hit.url.absoluteString)"
-            if byID[key] != nil { continue }
-            var item = FeedItem(
-                id: key,
-                kind: .story,
-                title: hit.title,
-                subtitle: hit.domain,
-                summary: "",
-                url: hit.url,
-                imageURL: nil,
-                avatarURL: nil,
-                stars: hit.points,
-                language: nil,
-                starsDelta: nil,
-                createdAt: hit.publishedAt,
-                foundAt: now,
-                lane: "讨论"
-            )
-            let scored = ValueModel.score(item, prefs: prefs, now: now)
-            item.value = scored.value
-            item.reasons = scored.reasons
-            byID[key] = item
-            added += 1
-            freshIDs.append(item.id)
-        }
-
         // 一天最多进 60 条，按价值挑；被挤掉的照样在 seen 里，只是今天不上版面。
-        // 版本 / 讨论 / 自己写的帖有明确来源，一天就十几条：先占位，上限挤的是搜来的项目。
         let existingIDs = Set(existing.map { $0.id })
         let fresh = byID.values.filter { $0.foundAt == now && !existingIDs.contains($0.id) }
         if fresh.count > 60 {
-            var keep = Set(fresh.filter { $0.kind != .repo }.map(\.id))
-            for item in fresh.filter({ $0.kind == .repo }).sorted(by: { $0.value > $1.value })
-            where keep.count < 60 {
-                keep.insert(item.id)
-            }
+            let keep = Set(fresh.sorted(by: { $0.value > $1.value }).prefix(60).map(\.id))
             for item in fresh where !keep.contains(item.id) {
                 byID.removeValue(forKey: item.id)
             }
@@ -213,10 +142,7 @@ enum Merge {
         }
 
         let cutoff = now.addingTimeInterval(-Double(keepDays) * 86_400)
-        let postCutoff = now.addingTimeInterval(-Double(postKeepDays) * 86_400)
-        var items = byID.values.filter { item in
-            item.kind == .post ? item.foundAt >= postCutoff : item.foundAt >= cutoff
-        }
+        var items = byID.values.filter { $0.foundAt >= cutoff }
 
         // 今天的一律不裁：新扫到的是往顶上叠、把旧的往下挤，不是把已经见过的刷掉。
         // 只有 days 窗口（keepDays）和总量安全线上限会减，见下。
@@ -253,68 +179,11 @@ enum Merge {
         var nextOrder = order
         nextOrder[todayKey] = newToday + keptToday
         // 过期的日子不再占地方
-        for key in nextOrder.keys where key < ImageStore.dayKey(postCutoff) {
+        for key in nextOrder.keys where key < ImageStore.dayKey(cutoff) {
             nextOrder.removeValue(forKey: key)
         }
 
         return (items, index, added, nextOrder)
-    }
-
-    /// 外网帖子那一路：只增不去，见过的 URL 不再重排。
-    /// 它跟 GitHub 的合并互不影响——那边每天跑，这边手抽一次。
-    static func signals(hits: [SignalHit], existing: [FeedItem], prefs: Preferences,
-                        now: Date, keepDays: Int = Merge.postKeepDays)
-        -> (items: [FeedItem], added: Int, newIDs: [String]) {
-        var byID = Dictionary(uniqueKeysWithValues: existing.map { ($0.id, $0) })
-        var newIDs: [String] = []
-
-        for hit in hits {
-            let key = "post:\(hit.url.absoluteString)"
-            // 见过的就这样过去：帖子的时间是发的那个时间，不该因为又抽一遍而变得「新」。
-            if byID[key] != nil { continue }
-            var item = FeedItem(
-                id: key,
-                kind: .post,
-                title: hit.title,
-                subtitle: hit.site,
-                summary: hit.summary,
-                url: hit.url,
-                imageURL: nil,
-                avatarURL: nil,
-                stars: nil,
-                language: nil,
-                starsDelta: nil,
-                createdAt: hit.publishedAt,
-                foundAt: now,
-                lane: "外部"
-            )
-            let scored = ValueModel.score(item, prefs: prefs, now: now)
-            item.value = scored.value
-            item.reasons = scored.reasons
-            byID[key] = item
-            newIDs.append(key)
-        }
-
-        let postCutoff = now.addingTimeInterval(-Double(keepDays) * 86_400)
-        let feedCutoff = now.addingTimeInterval(-Double(Merge.keepDays) * 86_400)
-        var items = byID.values.filter { item in
-            item.kind == .post ? item.foundAt >= postCutoff : item.foundAt >= feedCutoff
-        }
-
-        // 偏好变了，新抽的那几条得按当前权重重排一遍（老的帖子沿用当时的分，不跟着跳）。
-        for index in items.indices where newIDs.contains(items[index].id) {
-            let scored = ValueModel.score(items[index], prefs: prefs, now: now)
-            items[index].value = scored.value
-            items[index].reasons = scored.reasons
-        }
-        items.sort { lhs, rhs in
-            if Calendar.current.isDate(lhs.foundAt, inSameDayAs: rhs.foundAt) {
-                return lhs.value > rhs.value
-            }
-            return lhs.foundAt > rhs.foundAt
-        }
-        if items.count > 400 { items = Array(items.prefix(400)) }
-        return (items, newIDs.count, newIDs)
     }
 
     static func isList(_ fullName: String, description: String) -> Bool {

@@ -13,9 +13,6 @@ final class FeedStore: ObservableObject {
 
     @Published private(set) var snapshot: FeedSnapshot
     @Published private(set) var phase: Phase = .idle
-    /// 外网那一路的状态。与 `phase` 分开：两件事不共用一个转圈，
-    /// 手抽一次外网不该把「今天」那一页的头改成拉 GitHub。
-    @Published private(set) var signalPhase: Phase = .idle
     @Published private(set) var prefs: Preferences
     @Published private(set) var lastAdded: Int = 0
     /// 收藏的条目，新收的在上。来源是 bookmarks.json，不跟着 feed 那两天的窗口过期。
@@ -70,31 +67,47 @@ final class FeedStore: ObservableObject {
         }.count
     }
 
-    /// 按「发现的那一天」分节；同一天里按你拖过的顺序，没拖过的按价值排。
+    /// 时间线只分两组：今天，与「更早」（今天以前的都归到一处）。
+    /// 今天那组里按你拖过的顺序，没拖过的按价值排；更早那组反过来，値高的在前。
     func sections() -> [(day: Date, items: [FeedItem])] {
         let calendar = Calendar.current
-        var order: [Date] = []
-        var buckets: [Date: [FeedItem]] = [:]
+        let today = calendar.startOfDay(for: Date())
+        var todayItems: [FeedItem] = []
+        var earlierItems: [FeedItem] = []
         for item in snapshot.items {
-            let day = calendar.startOfDay(for: item.foundAt)
-            if buckets[day] == nil { order.append(day) }
-            buckets[day, default: []].append(item)
-        }
-        return order.map { day in
-            let bucket = buckets[day] ?? []
-            let stored = snapshot.order[ImageStore.dayKey(day)] ?? []
-            guard !stored.isEmpty else {
-                return (day, bucket.sorted { $0.value > $1.value })
+            if calendar.startOfDay(for: item.foundAt) == today {
+                todayItems.append(item)
+            } else {
+                earlierItems.append(item)
             }
-            let rank = Dictionary(uniqueKeysWithValues: stored.enumerated().map { ($1, $0) })
-            let sorted = bucket.sorted { lhs, rhs in
-                let left = rank[lhs.id] ?? Int.max
-                let right = rank[rhs.id] ?? Int.max
-                if left == right { return lhs.value > rhs.value }
-                return left < right
-            }
-            return (day, sorted)
         }
+
+        var result: [(day: Date, items: [FeedItem])] = []
+        if !todayItems.isEmpty {
+            let stored = snapshot.order[ImageStore.dayKey(today)] ?? []
+            if stored.isEmpty {
+                todayItems.sort { $0.value > $1.value }
+            } else {
+                let rank = Dictionary(uniqueKeysWithValues: stored.enumerated().map { ($1, $0) })
+                todayItems.sort { lhs, rhs in
+                    let left = rank[lhs.id] ?? Int.max
+                    let right = rank[rhs.id] ?? Int.max
+                    if left == right { return lhs.value > rhs.value }
+                    return left < right
+                }
+            }
+            result.append((today, todayItems))
+        }
+        if !earlierItems.isEmpty {
+            earlierItems.sort { lhs, rhs in
+                let left = calendar.startOfDay(for: lhs.foundAt)
+                let right = calendar.startOfDay(for: rhs.foundAt)
+                if left != right { return left > right }
+                return lhs.value > rhs.value
+            }
+            result.append((today.addingTimeInterval(-86_400), earlierItems))
+        }
+        return result
     }
 
     var cacheText: String { ImageStore.shared.totalText }
@@ -342,10 +355,6 @@ final class FeedStore: ObservableObject {
 
         phase = .running(L.t("搜索 0/\(total)", "search 0/\(total)"))
 
-        async let releaseHits = loadReleases(fetcher: fetcher, since: now.addingTimeInterval(-14 * 86_400))
-        async let storyHits = loadStories(fetcher: fetcher, since: now.addingTimeInterval(-14 * 86_400),
-                                          page: deepPage.map { $0 - 1 })
-
         var repos: [RepoHit] = []
         var report: [String] = []
         var failures = 0
@@ -394,12 +403,6 @@ final class FeedStore: ObservableObject {
             }
         }
 
-        phase = .running(L.t("版本与讨论", "releases & discussions"))
-        let releases = await releaseHits
-        let stories = await storyHits
-        report.append(L.t("版本 \(releases.count) 条 / 讨论 \(stories.count) 条",
-                              "releases \(releases.count) / discussions \(stories.count)"))
-
         // 榜单不能跟搜索挤在一起发：这台机器上 URLSession 对 github.com 的连接
         // 在并发风里会整批超时，空下来一次拿一页是稳的。
         let trend = await loadTrending(fetcher: fetcher, now: now)
@@ -419,10 +422,9 @@ final class FeedStore: ObservableObject {
         prefs.decay()
         prefs.save()
 
-        let merged = Merge.run(repos: repos, releases: releases, stories: stories,
+        let merged = Merge.run(repos: repos,
                                existing: snapshot.items, seen: seen, prefs: prefs,
-                               order: snapshot.order, exploreLanes: Set(config.exploreLanes), now: now,
-                               postKeepDays: config.signals.keepDays)
+                               order: snapshot.order, exploreLanes: Set(config.exploreLanes), now: now)
         seen = merged.seen
         seen.save()
         lastAdded = merged.added
@@ -437,11 +439,7 @@ final class FeedStore: ObservableObject {
             order: merged.order,
             lastCacheSweep: snapshot.lastCacheSweep,
             lastCacheSweepCount: snapshot.lastCacheSweepCount,
-            scanRound: manual ? snapshot.scanRound + 1 : snapshot.scanRound,
-            lastSignalAt: snapshot.lastSignalAt,
-            signalFound: snapshot.signalFound,
-            signalAdded: snapshot.signalAdded,
-            signalReport: snapshot.signalReport
+            scanRound: manual ? snapshot.scanRound + 1 : snapshot.scanRound
         )
 
         if succeeded {
@@ -497,94 +495,6 @@ final class FeedStore: ObservableObject {
         return pull
     }
 
-    private func loadReleases(fetcher: Fetcher, since: Date) async -> [ReleaseHit] {
-        var all: [ReleaseHit] = []
-        await withTaskGroup(of: [ReleaseHit].self) { group in
-            var queue = config.releases.makeIterator()
-            var running = 0
-            while running < 6, let repo = queue.next() {
-                group.addTask { await fetcher.releases(for: repo, since: since) }
-                running += 1
-            }
-            while let done = await group.next() {
-                all.append(contentsOf: done)
-                if let repo = queue.next() {
-                    group.addTask { await fetcher.releases(for: repo, since: since) }
-                }
-            }
-        }
-        return all.sorted { $0.publishedAt > $1.publishedAt }
-    }
-
-    // MARK: - 外网那一路（手抽）
-
-    /// 手点才跑：X 与博客都在墙外，定时去撞只会每早白等一轮超时。
-    /// 抽一次就重读一遍 config，改完中转地址不用重启 app。
-    func pullSignals() async {
-        guard !signalPhase.isRunning else { return }
-        config = FeedConfig.load()
-        let signals = config.signals
-        guard signals.enabled else {
-            signalPhase = .failed(L.t("外部源在 config 里关着", "external sources are off in config"))
-            return
-        }
-        let sources = Signals.sources(signals)
-        guard !sources.isEmpty else {
-            signalPhase = .failed(L.t("没有配源：feeds 与 xRelay 都是空的",
-                                      "no sources: feeds and xRelay are both empty"))
-            return
-        }
-
-        signalPhase = .running(L.t("抽 \(sources.count) 个源", "pulling \(sources.count) sources"))
-        let now = Date()
-        let (hits, report) = await Signals.fetch(signals, now: now)
-
-        let merged = Merge.signals(hits: hits, existing: snapshot.items, prefs: prefs,
-                                   now: now, keepDays: signals.keepDays)
-        snapshot.items = merged.items
-        snapshot.lastSignalAt = now
-        snapshot.signalFound = hits.count
-        snapshot.signalAdded = merged.added
-        snapshot.signalReport = report
-
-        // 新抽到的顶在今天最上面：抽出来的东西该出现在你看它的地方。
-        let liveIDs = Set(merged.items.map { $0.id })
-        let todayKey = ImageStore.dayKey(now)
-        let kept = (snapshot.order[todayKey] ?? [])
-            .filter { liveIDs.contains($0) && !merged.newIDs.contains($0) }
-        snapshot.order[todayKey] = merged.newIDs + kept
-
-        // 有源挂了但拿到了东西，就不算失败：哪几个挂了写在状态行里。
-        let failed = report.filter { $0.contains("✗") }
-        if hits.isEmpty {
-            signalPhase = .failed(failed.isEmpty
-                ? L.t("这次没有命中", "nothing matched this time")
-                : L.t("都没通：\(failed.first ?? "")", "all sources down: \(failed.first ?? "")"))
-        } else {
-            signalPhase = .idle
-        }
-        save()
-    }
-
-    private func loadStories(fetcher: Fetcher, since: Date, page: Int? = nil) async -> [StoryHit] {
-        var all: [StoryHit] = []
-        await withTaskGroup(of: [StoryHit].self) { group in
-            for query in config.stories {
-                group.addTask {
-                    var hits = await fetcher.stories(query: query, since: since)
-                    if let page, !hits.isEmpty {
-                        hits.append(contentsOf: await fetcher.stories(query: query, since: since, page: page))
-                    }
-                    return hits
-                }
-            }
-            for await hits in group {
-                all.append(contentsOf: hits)
-            }
-        }
-        return all
-    }
-
     // MARK: - 盘
 
     private static func loadSnapshot() -> FeedSnapshot {
@@ -593,7 +503,10 @@ final class FeedStore: ObservableObject {
         else {
             return FeedSnapshot(generatedAt: .distantPast, items: [], lastSuccessAt: nil)
         }
-        return snapshot
+        // 盘上还留着拆分前的版本 / 讨论 / 外网帖子：那几路不抽了，这一屏只给仓库。
+        var kept = snapshot
+        kept.items = snapshot.items.filter { $0.kind == .repo }
+        return kept
     }
 
     private func save() {

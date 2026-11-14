@@ -15,6 +15,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                    anchor: { [weak self] in self?.statusButtonFrame })
     private var prefsWindow: PreferencesWindowController?
     private var hoverWork: DispatchWorkItem?
+    /// 点外面收起面板用的两个事件监视器
+    private var dismissMonitors: [Any] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         FeedStore.shared = store
@@ -72,6 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         "viewFrame": self.popover.contentViewController?.view.frame.debugDescription ?? "nil",
                         "statusWidth": button?.frame.width ?? -1,
                         "statusHeight": button?.frame.height ?? -1,
+                        "statusOrigin": self.statusButtonFrame.map { "\(Int($0.minX)),\(Int($0.minY)) \(Int($0.width))x\(Int($0.height))" } ?? "nil",
                         "title": button?.attributedTitle.string ?? "",
                         "imageSize": button?.image.map { "\($0.size)" } ?? "nil",
                         "items": self.store.items.count,
@@ -159,16 +162,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             store: store,
             onOpen: { [weak self] item in
                 NSWorkspace.shared.open(item.url)
-                self?.popover.performClose(nil)
+                self?.closePopover()
             },
             onRefresh: { [weak self] in
                 Task { await self?.refresh(manual: true) }
             },
             onMenu: { [weak self] anchor in
                 self?.showMenu(anchor: anchor)
-            },
-            onPullSignals: { [weak self] in
-                Task { await self?.pullSignals() }
             }
         )
         popover.contentViewController = NSHostingController(rootView: root)
@@ -181,14 +181,56 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func togglePopover() {
         tip.hide()
-        guard let button = statusItem.button else { return }
+        guard statusItem.button != nil else { return }
         if popover.isShown {
-            popover.performClose(nil)
-            preview.hide()
+            closePopover()
         } else {
-            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+            popover.show(relativeTo: statusItem.button!.bounds, of: statusItem.button!,
+                         preferredEdge: .minY)
             NSApp.activate(ignoringOtherApps: true)
+            armDismissMonitors()
         }
+    }
+
+    /// 收面板，三处一起收：面板、左边那张卡、提示。
+    private func closePopover() {
+        disarmDismissMonitors()
+        popover.performClose(nil)
+        preview.hide()
+    }
+
+    /// 点外面收不收，不能只靠 `.transient`。
+    /// 它在应用处于激活态时才盯外头；面板被程序自己弹出来（首次拉取、自检、
+    /// 终端里 `open -a … --args --demo-popover`）时应用往往不是前台，
+    /// 于是点旁边什么都不发生，面板就这么挂在屏幕上。
+    private func armDismissMonitors() {
+        guard dismissMonitors.isEmpty else { return }
+        let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown]
+        // 别的应用 / 桌面上的一下，全局监视器也能听到。
+        if let global = NSEvent.addGlobalMonitorForEvents(matching: clicks, handler: { [weak self] _ in
+            self?.closePopover()
+        }) {
+            dismissMonitors.append(global)
+        }
+        // 自己应用里的一下：落在面板和卡上算「还在用它」，其余一律当外面。
+        if let local = NSEvent.addLocalMonitorForEvents(matching: clicks, handler: { [weak self] event in
+            guard let self else { return event }
+            if event.window === self.popover.contentViewController?.view.window
+                || event.window === self.preview.cardWindow
+                // 状态栏那一格自己会 toggle，这里再收一次就成不了
+                || event.window === self.statusItem.button?.window {
+                return event
+            }
+            self.closePopover()
+            return event
+        }) {
+            dismissMonitors.append(local)
+        }
+    }
+
+    private func disarmDismissMonitors() {
+        for monitor in dismissMonitors { NSEvent.removeMonitor(monitor) }
+        dismissMonitors.removeAll()
     }
 
     /// 悬停 180ms 才弹：划过一路不闪。
@@ -208,8 +250,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 guard let self else { return }
                 self.store.markVisited(item)
                 NSWorkspace.shared.open(item.url)
-                self.popover.performClose(nil)
-                self.preview.hide()
+                self.closePopover()
             }, onRate: { [weak self] item, stars in
                 self?.store.setRating(stars, for: item)
             }, isSaved: { [weak self] item in
@@ -237,41 +278,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         refreshItem.target = self
         refreshItem.isEnabled = !store.phase.isRunning
         menu.addItem(refreshItem)
-
-        // 外网那一路：不自动跑，只有这一下。源清单摆在子菜单里，看得见改的是哪些。
-        let signalMenu = NSMenu()
-        let pullItem = NSMenuItem(title: L.t("现在抽一次", "Pull once now"),
-                                  action: #selector(menuPullSignals), keyEquivalent: "")
-        pullItem.target = self
-        pullItem.isEnabled = !store.signalPhase.isRunning
-        signalMenu.addItem(pullItem)
-        signalMenu.addItem(.separator())
-        let sources = Signals.sources(store.config.signals)
-        if sources.isEmpty {
-            let empty = NSMenuItem(title: L.t("没有配源", "no sources configured"), action: nil, keyEquivalent: "")
-            empty.isEnabled = false
-            signalMenu.addItem(empty)
-        }
-        for source in sources {
-            let item = NSMenuItem(title: source.name, action: nil, keyEquivalent: "")
-            item.isEnabled = false
-            signalMenu.addItem(item)
-        }
-        if let last = store.snapshot.lastSignalAt {
-            signalMenu.addItem(.separator())
-            let formatter = DateFormatter()
-            formatter.locale = Locale(identifier: L.isEN ? "en_US_POSIX" : "zh_Hans_CN")
-            formatter.dateFormat = L.isEN ? "MMM d HH:mm" : "M月d日 HH:mm"
-            let report = NSMenuItem(
-                title: L.t("\(formatter.string(from: last)) 抽到 \(store.snapshot.signalFound) 条",
-                          "\(formatter.string(from: last)) pulled \(store.snapshot.signalFound)"),
-                action: nil, keyEquivalent: "")
-            report.isEnabled = false
-            signalMenu.addItem(report)
-        }
-        let signalItem = NSMenuItem(title: L.t("外网源 · 抽一次", "External sources · pull once"), action: nil, keyEquivalent: "e")
-        signalItem.submenu = signalMenu
-        menu.addItem(signalItem)
 
         let readItem = NSMenuItem(title: L.t("全部标为已读", "Mark all as read"), action: #selector(menuMarkRead), keyEquivalent: "")
         readItem.target = self
@@ -364,10 +370,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { await refresh(manual: true) }
     }
 
-    @objc private func menuPullSignals() {
-        Task { await pullSignals() }
-    }
-
     @objc private func menuMarkRead() {
         store.markAllVisited()
         render()
@@ -397,8 +399,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func menuPreferences() {
-        popover.performClose(nil)
-        preview.hide()
+        closePopover()
         if prefsWindow == nil { prefsWindow = PreferencesWindowController(store: store) }
         prefsWindow?.present()
     }
@@ -418,8 +419,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
         ) { [weak self] _ in
             self?.tip.hide()
-            self?.popover.performClose(nil)
-            self?.preview.hide()
+            self?.closePopover()
         }
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
@@ -444,14 +444,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         isRefreshing = true
         defer { isRefreshing = false }
         await store.refresh(manual: manual)
-        render()
-    }
-
-    private func pullSignals() async {
-        guard !isRefreshing else { return }
-        isRefreshing = true
-        defer { isRefreshing = false }
-        await store.pullSignals()
         render()
     }
 }

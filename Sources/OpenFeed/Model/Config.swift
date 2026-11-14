@@ -56,8 +56,6 @@ struct FeedConfig: Codable {
     var queries: [QueryConfig] = FeedConfig.defaultQueries
     /// 从 github.com/trending 抄的榜，跟搜索一起进 Repos 那一栅
     var trending: TrendingConfig = TrendingConfig()
-    var releases: [String] = FeedConfig.defaultReleases
-    var stories: [String] = FeedConfig.defaultStories
     var allowImages: Bool = true
     /// 探索线：不在你写下的兴趣里、混进来供发现的线。列在这里的线压一档，标成「探索」。
     var exploreLanes: [String] = FeedConfig.defaultExploreLanes
@@ -68,8 +66,6 @@ struct FeedConfig: Codable {
     /// 选填：任何兼容 OpenAI 的 /chat/completions 端点。空着就不调模型，一勺话退回仓库原文简介。
     var llmBaseURL: String = ""
     var llmModel: String = ""
-    /// 外网那一路（X / 博客）的源。它不跟着每天那一次自动跑，只有手点才抽一次。
-    var signals: SignalConfig = SignalConfig()
 
     /// 开箱就带两条探索线：你没写进 preferences.md 的那类，压一档混在流里。
     static let defaultExploreLanes = ["Local-first", "Visualization"]
@@ -82,8 +78,6 @@ struct FeedConfig: Codable {
         hour = try box.decodeIfPresent(Int.self, forKey: .hour) ?? 9
         queries = try box.decodeIfPresent([QueryConfig].self, forKey: .queries) ?? Self.defaultQueries
         trending = try box.decodeIfPresent(TrendingConfig.self, forKey: .trending) ?? TrendingConfig()
-        releases = try box.decodeIfPresent([String].self, forKey: .releases) ?? Self.defaultReleases
-        stories = try box.decodeIfPresent([String].self, forKey: .stories) ?? Self.defaultStories
         allowImages = try box.decodeIfPresent(Bool.self, forKey: .allowImages) ?? true
         exploreLanes = try box.decodeIfPresent([String].self, forKey: .exploreLanes)
             ?? Self.defaultExploreLanes
@@ -91,7 +85,6 @@ struct FeedConfig: Codable {
         uiLang = try box.decodeIfPresent(String.self, forKey: .uiLang) ?? ""
         llmBaseURL = try box.decodeIfPresent(String.self, forKey: .llmBaseURL) ?? ""
         llmModel = try box.decodeIfPresent(String.self, forKey: .llmModel) ?? ""
-        signals = try box.decodeIfPresent(SignalConfig.self, forKey: .signals) ?? SignalConfig()
     }
 
     /// 开箱的几条线，随便改：改成你每天真在找的东西，面板才像你说的那样。
@@ -110,20 +103,6 @@ struct FeedConfig: Codable {
               limit: 8, must: ["local-first", "offline", "sync", "crdt", "peer"]),
         .init(lane: "Visualization", q: "topic:data-visualization stars:>250 created:>{since}", days: 60,
               limit: 10, must: ["chart", "dashboard", "visual", "plot", "graph", "canvas"]),
-    ]
-
-    /// 这些有版本就够了，不需要它天天上新闻。release 走 atom，不占 API 额度。
-    static let defaultReleases: [String] = [
-        "modelcontextprotocol/servers",
-        "vercel/ai",
-        "openai/codex",
-        "shadcn-ui/ui",
-        "mrdoob/three.js"
-    ]
-
-    static let defaultStories: [String] = [
-        "AI coding agent",
-        "local-first software"
     ]
 
     static var directory: URL {

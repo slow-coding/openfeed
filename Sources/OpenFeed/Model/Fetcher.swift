@@ -22,33 +22,6 @@ struct RepoHit {
     var starsGained: Int? = nil
 }
 
-struct ReleaseHit {
-    let repo: String
-    let title: String
-    let tag: String
-    let url: URL
-    let notes: String
-    let publishedAt: Date
-}
-
-struct StoryHit {
-    let title: String
-    let url: URL
-    let points: Int
-    let comments: Int
-    let publishedAt: Date
-    let domain: String
-}
-
-struct FetchOutcome {
-    var repos: [RepoHit] = []
-    var releases: [ReleaseHit] = []
-    var stories: [StoryHit] = []
-    var report: [String] = []
-    var authorized: Bool = false
-}
-
-/// 三个上游：GitHub 搜索（要额度）、GitHub release atom（不要额度）、HN Algolia（不要额度）。
 struct Fetcher {
     private let session: URLSession
     private let token: String?
@@ -216,114 +189,6 @@ struct Fetcher {
         matches(pattern, in: text).first
     }
 
-    // MARK: - Releases
-
-    /// 走 REST 不走 releases.atom：这台机器上 URLSession 连 github.com 会挂满 60 秒超时，
-    /// api.github.com 却是通的（curl 两边都通，问题在系统的网络栈那一侧）。
-    /// 顺带拿到的是结构化字段，比解析 atom 干净。
-    func releases(for repo: String, since: Date) async -> [ReleaseHit] {
-        guard let url = URL(string: "https://api.github.com/repos/\(repo)/releases?per_page=6") else { return [] }
-        var request = URLRequest(url: url)
-        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
-        guard let (data, response) = try? await session.data(for: request),
-              let http = response as? HTTPURLResponse, http.statusCode == 200,
-              let releases = try? JSONDecoder.openFeed.decode([GitHubRelease].self, from: data)
-        else { return [] }
-        return releases
-            .filter { $0.publishedAt >= since }
-            .prefix(1)
-            .compactMap { release in
-                guard let url = release.htmlURL else { return nil }
-                // 标题只写版本号等于没说：标题取正文的第一句，版本号退到下面那行。
-                // 正文剥完只剩版本号、依赖升级、合并提交的，这条不值得占一行。
-                guard let (headline, rest) = Self.headline(Self.plainText(release.body ?? "")) else { return nil }
-                return ReleaseHit(
-                    repo: repo,
-                    title: headline,
-                    tag: release.tagName,
-                    url: url,
-                    notes: rest,
-                    publishedAt: release.publishedAt
-                )
-            }
-    }
-
-    /// 把 release 正文里「不算内容」的开头剥干净，剩下的第一段当标题。
-    /// 剥完凑不出一句话，就说明这次发布没有可读的内容。
-    static func headline(_ notes: String, width: Int = 48) -> (title: String, rest: String)? {
-        let junk = [
-            "^v?\\d+(\\.\\d+)*(-[\\w.]+)?(\\s*\\(\\d{4}-\\d{2}-\\d{2}\\))?\\s*[:\\-—]?\\s*",
-            "^release\\s+v?\\d+(\\.\\d+)*(-[\\w.]+)?\\s*[:\\-—]?\\s*",
-            "^(release|chore|fix|feat|build|deps)(\\([\\w-]+\\))?\\s*[:：]?\\s*v?\\d+(\\.\\d+)*\\s*",
-            "^\\(\\d+\\)\\s*",
-            "^[\\w.-]+(@|==)\\s*v?\\d+(\\.\\d+)*\\s*",
-            "^[-*•]\\s+",
-            "^(?=[0-9a-f]*\\d)[0-9a-f]{5,10}\\s+",
-            "^(what'?s changed|changes since [\\w.]+|changes|patch changes|minor changes|major changes|other changes|changelog|new features|features|bug fixes|breaking changes)\\s*[:\\-—]?\\s*"
-        ]
-        var text = notes
-        var stripped = true
-        while stripped {
-            stripped = false
-            // 正文常常从空行 / 列表符开头，不 trim 掉后面那些开头规则都落不上。
-            text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            for pattern in junk {
-                let next = text.replacingOccurrences(of: pattern, with: "",
-                                                     options: [.regularExpression, .caseInsensitive])
-                if next != text { text = next; stripped = true }
-            }
-        }
-        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let noise = "^(updated? dependenc|merge commit|bump \\S+ from|release \\d)"
-        guard text.count >= 8,
-              text.range(of: noise, options: [.regularExpression, .caseInsensitive]) == nil
-        else { return nil }
-        guard text.count > width else { return (text, "") }
-        // 在能断的地方断，断不开就按宽度硬切。
-        let head = String(text.prefix(width))
-        let cut = head.lastIndex(where: { " 。;；,，—、".contains($0) })
-            .map { head.distance(from: head.startIndex, to: $0) + 1 } ?? width
-        var title = String(text.prefix(cut)).trimmingCharacters(in: .whitespacesAndNewlines)
-        // 「…paths on」这种尾巴上吊着一个虚词，退到上一个空格。
-        while title.count > 16, let tail = title.split(separator: " ").last, tail.count <= 3,
-              let space = title.lastIndex(of: " ") {
-            title = String(title[..<space])
-        }
-        let rest = String(text.dropFirst(title.count)).trimmingCharacters(in: .whitespacesAndNewlines)
-        return (title, rest)
-    }
-
-    // MARK: - Hacker News
-
-    func stories(query: String, since: Date, minimumPoints: Int = 40, page: Int = 0) async -> [StoryHit] {
-        var components = URLComponents(string: "https://hn.algolia.com/api/v1/search")
-        components?.queryItems = [
-            URLQueryItem(name: "query", value: query),
-            URLQueryItem(name: "tags", value: "story"),
-            URLQueryItem(name: "hitsPerPage", value: "8"),
-            URLQueryItem(name: "page", value: String(max(0, page))),
-            URLQueryItem(
-                name: "numericFilters",
-                value: "created_at_i>\(Int(since.timeIntervalSince1970)),points>\(minimumPoints)"
-            )
-        ]
-        guard let url = components?.url else { return [] }
-        guard let (data, _) = try? await session.data(from: url) else { return [] }
-        guard let decoded = try? JSONDecoder.openFeed.decode(HNResponse.self, from: data) else { return [] }
-        return decoded.hits.compactMap { hit in
-            guard let title = hit.title, let link = hit.url, let url = URL(string: link) else { return nil }
-            return StoryHit(
-                title: title,
-                url: url,
-                points: hit.points ?? 0,
-                comments: hit.numComments ?? 0,
-                publishedAt: Date(timeIntervalSince1970: TimeInterval(hit.createdAtI ?? 0)),
-                domain: URL(string: link)?.host?.replacingOccurrences(of: "www.", with: "") ?? ""
-            )
-        }
-    }
-
     // MARK: - 小工具
 
     static func day(_ date: Date) -> String {
@@ -334,15 +199,12 @@ struct Fetcher {
         return formatter.string(from: date)
     }
 
-    /// release notes 是 Markdown 里混 HTML，抹成一句能读的话。
+    /// 网页里混着标签与实体，抹成一句能读的话。
     static func plainText(_ raw: String) -> String {
         var text = raw
-        text = text.replacingOccurrences(of: "\\[([^\\]]+)\\]\\([^)]*\\)", with: "$1", options: .regularExpression)
         text = text.replacingOccurrences(of: "<br\\s*/?>", with: " ", options: .regularExpression)
         text = text.replacingOccurrences(of: "</p>", with: " ", options: .regularExpression)
         text = text.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
-        text = text.replacingOccurrences(of: "#{1,6}\\s*", with: "", options: .regularExpression)
-        text = text.replacingOccurrences(of: "[*_`>]", with: "", options: .regularExpression)
         text = text.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
         for (entity, plain) in [("&amp;", "&"), ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""),
                                 ("&#39;", "'"), ("&nbsp;", " ")] {
@@ -405,40 +267,6 @@ private struct GitHubRepo: Decodable {
         }
         let avatarURL: URL
     }
-}
-
-private struct GitHubRelease: Decodable {
-    private enum CodingKeys: String, CodingKey {
-        case name
-        case tagName = "tag_name"
-        case htmlURL = "html_url"
-        case body
-        case publishedAt = "published_at"
-    }
-
-    let name: String?
-    let tagName: String
-    let htmlURL: URL?
-    let body: String?
-    let publishedAt: Date
-}
-
-private struct HNResponse: Decodable {
-    let hits: [HNHit]
-}
-
-private struct HNHit: Decodable {
-    private enum CodingKeys: String, CodingKey {
-        case title, url, points
-        case numComments = "num_comments"
-        case createdAtI = "created_at_i"
-    }
-
-    let title: String?
-    let url: String?
-    let points: Int?
-    let numComments: Int?
-    let createdAtI: Int?
 }
 
 extension JSONDecoder {
